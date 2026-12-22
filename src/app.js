@@ -349,19 +349,87 @@ function feedback(lesson,mini=false){
 function lessonList(items){
   return items.map(l=>`<button type="button" class="lesson-item lesson-open" data-lesson="${esc(l.code)}"><span><b>${esc(l.title)}</b><small>${esc(l.subject)} · ${esc(l.className)} · ${esc(l.created)}</small></span>${tab==='lessons'?`<span class="mini-wrap">${feedback(l,true)}</span>`:''}<strong>${l.responses.length} отв.</strong></button>`).join('')||'<p>Пока нет уроков</p>'
 }
+const questionSortOptions={
+  'question-new':'По вопросу · сначала новые',
+  'question-old':'По вопросу · сначала старые',
+  'answer-new':'По ответу · сначала новые',
+  'answer-old':'По ответу · сначала старые'
+}
+const questionSort={teacher:'question-new',student:'question-new'}
+for(const role of Object.keys(questionSort)){
+  const saved=localStorage.getItem('ponyal-sort-'+role)
+  if(Object.hasOwn(questionSortOptions,saved))questionSort[role]=saved
+}
+
+function questionSortSelect(role){
+  return `<label class="question-sort">Сортировка
+    <select data-question-sort="${role}">
+      ${Object.entries(questionSortOptions).map(([value,label])=>`<option value="${value}" ${questionSort[role]===value?'selected':''}>${label}</option>`).join('')}
+    </select></label>`
+}
+
+function timeValue(value){
+  const stamp=value?Date.parse(value):NaN
+  return Number.isFinite(stamp)?stamp:null
+}
+
+function compareQuestionTime(a,b,mode){
+  const field=mode.startsWith('answer-')?'answeredAt':'created'
+  const direction=mode.endsWith('-old')?1:-1
+  if(field==='answeredAt'&&Boolean(a.answer)!==Boolean(b.answer))return a.answer?-1:1
+  const first=timeValue(a[field]),second=timeValue(b[field])
+  if(first!==second){
+    if(first===null)return 1
+    if(second===null)return -1
+    return direction*(first-second)
+  }
+  return (timeValue(b.created)??0)-(timeValue(a.created)??0)||String(a.id).localeCompare(String(b.id))
+}
+
+const questionDateFormat=new Intl.DateTimeFormat('ru-RU',{dateStyle:'medium',timeStyle:'short'})
+function questionDates(q){
+  const asked=timeValue(q.created),answered=timeValue(q.answeredAt)
+  return `${asked===null?'Дата вопроса неизвестна':'Вопрос · '+questionDateFormat.format(asked)}
+    ${q.answer?' · '+(answered===null?'Дата ответа неизвестна':'Ответ · '+questionDateFormat.format(answered)):''}`
+}
+
 function questions(items,brief=false){
-  const list=items.flatMap(l=>l.questions.map(q=>({q,l}))).sort((a,b)=>Date.parse(b.q.created||0)-Date.parse(a.q.created||0))
+  const list=items.flatMap(l=>l.questions.map(q=>({q,l})))
+    .sort((a,b)=>compareQuestionTime(a.q,b.q,questionSort.teacher))
+  const sortPanel=$('#questions .refresh-actions')
+  if(!sortPanel.querySelector('[data-question-sort]'))sortPanel.insertAdjacentHTML('afterbegin',questionSortSelect('teacher'))
   $('#question-count').textContent=list.length
   $('#empty-question').hidden=!!list.length
   $('#question-list').innerHTML=(brief?list.slice(0,5):list).map(({q,l})=>`
     <article class="question" data-q="${esc(q.id)}">
-      <div class="question-copy"><p>${questionHTML(q.text)}</p><small>${esc(l.title)} · ${esc(l.className)}</small>
+      <div class="question-copy"><p>${questionHTML(q.text)}</p><small>${esc(l.title)} · ${esc(l.className)}</small><small class="question-dates">${questionDates(q)}</small>
       ${brief?'':replyEditor(q)}</div>
 
       <button class="question-delete" type="button" aria-label="Удалить вопрос"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
     </article>`).join('')+(brief&&list.length?'<button class="back" data-all>Все вопросы и ответы →</button>':'')
   loadPhotos()
 }
+function reorderTeacherQuestions(){
+  const list=$('#question-list')
+  if(!list||tab==='overview')return
+  const byId=new Map(db.lessons.flatMap(lesson=>lesson.questions.map(q=>[q.id,q])))
+  const rows=Array.from(list.children).filter(row=>byId.has(row.dataset.q))
+  rows.sort((a,b)=>compareQuestionTime(byId.get(a.dataset.q),byId.get(b.dataset.q),questionSort.teacher))
+  rows.forEach((row,index)=>{
+    if(list.children[index]!==row)list.insertBefore(row,list.children[index])
+  })
+}
+
+document.addEventListener('change',event=>{
+  const role=event.target.dataset.questionSort
+  if(!role)return
+  questionSort[role]=event.target.value
+  try{localStorage.setItem('ponyal-sort-'+role,event.target.value)}catch{}
+  if(role==='student')drawAnswers()
+  else if(tab==='overview')questions(db.lessons,true)
+  else reorderTeacherQuestions()
+})
+
 function highlight(group){
   const active=group.querySelector('.active')
   group.classList.toggle('selected',!!active)
@@ -499,6 +567,7 @@ teacherContent.onclick=async e=>{
   row.inert=true
   const prefix=l.dbId+'/'+q.authorId+'/'
   let uploaded=''
+  let answeredAt=q.answeredAt
   try{
     if(cloudActive&&path.startsWith('data:')){
       const blob=await (await fetch(path)).blob()
@@ -511,19 +580,23 @@ teacherContent.onclick=async e=>{
 
     if(cloudActive){
       const table=supabaseClient.from('questions')
-      const result=await (remove?table.delete():table.update({teacher_answer:answer})).eq('id',id).select('id').single()
+      const result=await (remove?table.delete():table.update({teacher_answer:answer})).eq('id',id).select(remove?'id':'id,answered_at').single()
       if(result.error){
         if(uploaded)await supabaseClient.storage.from('question-photos').remove([uploaded])
         throw result.error
       }
+      if(!remove)answeredAt=result.data.answered_at
       const discarded=[previous,remove?unpack(q.text).path:''].filter(p=>p&&p!==path&&p.startsWith(prefix))
       if(discarded.length)await supabaseClient.storage.from('question-photos').remove(discarded).catch(()=>{})
     }
     if(remove){
       l.questions=l.questions.filter(x=>x.id!==id)
 
+    }else{
+      if(!cloudActive&&(!q.answeredAt||q.answer!==answer))answeredAt=new Date().toISOString()
+      q.answer=answer
+      q.answeredAt=answeredAt
     }
-    else q.answer=answer
     save()
     drafts.delete(id)
     if(remove){
@@ -531,6 +604,13 @@ teacherContent.onclick=async e=>{
       notify('Вопрос удалён')
     }else{
       replyState(row,'saved')
+      const currentRow=Array.from(teacherContent.querySelectorAll('[data-q]')).find(item=>item.dataset.q===id)
+      if(currentRow){
+        currentRow.querySelector('.question-dates').textContent=questionDates(q)
+        const currentButton=currentRow.querySelector('.reply-send')
+        if(currentButton&&!drafts.has(id))replyState(currentRow,'saved')
+      }
+      reorderTeacherQuestions()
     }
   }catch(error){
     reloadDemoData()
@@ -545,6 +625,7 @@ const demoHiddenKey='ponyal-hidden-answers-'+studentId
 const hiddenDuringSession=new Set()
 const hidingAnswers=new Set()
 const studentAnswersList=$('#student-answers-list')
+studentAnswersList.insertAdjacentHTML('beforebegin',questionSortSelect('student'))
 
 function demoHiddenAnswers(){
   try{
@@ -559,10 +640,12 @@ function drawAnswers(){
     .filter(({question})=>!question.hiddenForStudent&&!(cloudActive
       ?hiddenDuringSession.has(accountProfile.id+'/'+question.id)
       :demoHidden.has(question.id)))
+    .sort((a,b)=>compareQuestionTime(a.question,b.question,questionSort.student))
   studentAnswersList.innerHTML=entries.length?entries.map(({lesson,question})=>{
     const key=cloudActive?accountProfile.id+'/'+question.id:question.id
     return `<article class="student-qa">
       <div class="student-qa-head"><strong>${cloudActive||question.authorId===studentId?'Ваш вопрос':'Вопрос ученика'}</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div>
+      <small class="question-dates">${questionDates(question)}</small>
       <p class="student-qa-question">${questionHTML(question.text)}</p>
       <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
       ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
@@ -608,7 +691,7 @@ const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#au
   if(accountProfile.role==='teacher'){setTeacherTab('overview',false)}
 authButton.textContent=(accountProfile.display_name||user.email)+' · Выйти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);showView(accountProfile.role==='teacher'?'teacher':'student');authModal.hidden=true;authForm.reset();route();notify('Вход выполнен')}authForm.addEventListener('submit',async event=>{event.preventDefault();$('#auth-error').textContent='';if(!supabaseClient){$('#auth-error').textContent='Сначала подключите Supabase в src/backend-config.js. Откройте supabase/README.md.';return}const email=$('#auth-email').value.trim(),password=$('#auth-password').value;if($('#auth-submit').disabled)return;$('#auth-submit').disabled=true;try{if(authMode==='signup'){const result=await supabaseClient.auth.signUp({email,password,options:{data:{display_name:$('#auth-name').value.trim()}}});if(result.error)throw result.error;if(!result.data.session){$('#auth-error').textContent='Проверь почту и подтверди аккаунт, затем войди.';return}await applyAccount(result.data.user)}else{const result=await supabaseClient.auth.signInWithPassword({email,password});if(result.error)throw result.error;await applyAccount(result.data.user)}}catch(error){$('#auth-error').textContent=/rate limit/i.test(error.message)?'Лимит писем исчерпан. Попробуй позже или войди в демо.':error.message||'Не удалось войти.'}finally{$('#auth-submit').disabled=false}});if(supabaseClient){document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;$('#auth-note').textContent='Войди в аккаунт, чтобы открыть сохранённые уроки и ответы.';supabaseClient.auth.getSession().then(({data})=>{if(data.session)applyAccount(data.session.user).catch(error=>{$('#auth-error').textContent=error.message})})}
 
-async function loadCloudData(profile){cloudActive=true;let rows=[];if(profile.role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at),responses(id,understanding,created_at)').order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(row.responses||[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at}))}))};activeCode=active()?.code||''}
+async function loadCloudData(profile){cloudActive=true;let rows=[];if(profile.role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at),responses(id,understanding,created_at)').order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(row.responses||[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',answeredAt:question.answered_at,hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at}))}))};activeCode=active()?.code||''}
 
 // Keep unauthenticated visitors on the account screen, with an explicit local demo path.
 const authDemoButton=document.createElement('button');

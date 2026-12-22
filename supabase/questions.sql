@@ -75,4 +75,23 @@ for insert to authenticated with check (
       and q.teacher_answer <> ''
   )
 );
+create or replace function public.set_teacher_answer_time()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $
+begin
+  if new.teacher_answer is distinct from old.teacher_answer or old.answered_at is null then
+    new.answered_at := case when new.teacher_answer = '' then null else pg_catalog.clock_timestamp() end;
+  end if;
+  return new;
+end;
+$;
+
+revoke execute on function public.set_teacher_answer_time() from public, anon, authenticated;
+drop trigger if exists ponyal_teacher_answer_time on public.questions;
+create trigger ponyal_teacher_answer_time
+before update of teacher_answer on public.questions
+for each row execute function public.set_teacher_answer_time();
 commit;
