@@ -36,4 +36,15 @@ using (
       where l.owner_id=auth.uid() and l.id::text=(storage.foldername(name))[1])
   )
 );
+drop policy if exists "ponyal teacher reply upload" on storage.objects;
+create policy "ponyal teacher reply upload" on storage.objects for insert to authenticated
+with check (
+  bucket_id='question-photos'
+  and exists (
+    select 1 from public.questions q join public.lessons l on q.lesson_id=l.id
+    where l.owner_id=(select auth.uid())
+      and l.id::text=(storage.foldername(objects.name))[1]
+      and q.student_id::text=(storage.foldername(objects.name))[2]
+  )
+);
 commit;

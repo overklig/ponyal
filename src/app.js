@@ -5,6 +5,7 @@ if(location.protocol==='file:'){
 }
 const KEY='ponyal-demo-v1';
 const seed={lessons:[{id:'MAT024',code:'MAT024',title:'Дроби и пропорции',subject:'Математика',className:'7Б',created:'Сегодня',responses:[{level:'understood'},{level:'understood'},{level:'understood'},{level:'understood'},{level:'almost'},{level:'almost'},{level:'help'},{level:'help'}],questions:['Почему дробь можно сокращать?']},{id:'BIO319',code:'BIO319',title:'Клетка и её строение',subject:'Биология',className:'8А',created:'Вчера',responses:[{level:'understood'},{level:'understood'},{level:'almost'}],questions:[]},{id:'HIS008',code:'HIS008',title:'Древняя Греция',subject:'История',className:'6Б',created:'12 декабря',responses:[{level:'understood'},{level:'almost'},{level:'help'}],questions:[]}]};
+seed.lessons.forEach(l=>l.responses.forEach((r,i)=>r.score=r.level==='help'?1+i%2:r.level==='almost'?3+i%2:5))
 function makeCode(){let code;do{const letters=Array.from({length:3},()=>String.fromCharCode(65+Math.floor(Math.random()*26))).join('');const digits=String(Math.floor(Math.random()*1000)).padStart(3,'0');code=letters+digits}while(db&&db.lessons.some(x=>x.code===code));return code}let db;try{db=JSON.parse(localStorage.getItem(KEY))||seed}catch{db=seed}let migrated=false;db.lessons.forEach(lesson=>{if(!/^[A-Z]{3}\d{3}$/.test(lesson.code)){lesson.code=lesson.code==='MATH24'?'MAT024':lesson.code==='HIST08'?'HIS008':makeCode();lesson.id=lesson.code;migrated=true}});let questionMigration=false;db.lessons.forEach(lesson=>{lesson.questions=(lesson.questions||[]).map(question=>{if(typeof question==='string'){questionMigration=true;return{id:'q'+Math.random().toString(36).slice(2,10),created:new Date().toISOString(),text:question,authorId:null,answer:''}}return question})});if(migrated||questionMigration||!localStorage.getItem(KEY)){
   if(!localStorage.getItem(KEY))db.lessons.forEach((l,i)=>l.responses.forEach(r=>r.time=Date.now()-i*86400000))
   localStorage.setItem(KEY,JSON.stringify(db))
@@ -12,8 +13,8 @@ function makeCode(){let code;do{const letters=Array.from({length:3},()=>String.f
 const $=s=>document.querySelector(s);const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function save(){if(!cloudActive)localStorage.setItem(KEY,JSON.stringify(db))}function active(){return db.lessons.find(x=>x.code===activeCode)||db.lessons[0]}
 function notify(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2200)}
-function render(){const lesson=active();if(!lesson)return;const required=['#stat-responses','#stat-lessons','#stat-help','#active-subject','#active-title','#active-class','#active-code','#chart-total','#lesson-select','#bar-chart','#insight-text','#lesson-list','#empty-question','#question-list','#student-subject','#feedback-title','#teacher-qr'];if(required.some(selector=>!$(selector)))return;activeCode=lesson.code;renderStats();$('#active-subject').textContent=lesson.subject;$('#active-title').textContent=lesson.title;$('#active-class').textContent=lesson.className+' · '+lesson.created;$('#active-code').textContent=lesson.code;$('#chart-total').textContent=lesson.responses.length;$('#lesson-select').innerHTML=db.lessons.map(x=>`<option value="${esc(x.code)}" ${x.code===lesson.code?'selected':''}>${esc(x.title)}</option>`).join('');
-const counts=['understood','almost','help'].map(k=>lesson.responses.filter(r=>r.level===k).length);const max=Math.max(...counts,1);$('#bar-chart').innerHTML=counts.map((n,i)=>`<div class="bar-col"><div class="bar-stack" style="--h:${Math.max(12,Math.round(n/max*112))}px"><i class="${['understood','almost','help'][i]}" style="height:100%"></i></div><small>${n}</small></div>`).join('');$('#insight-text').textContent=counts[2]?`${counts[2]} ${counts[2]===1?'ученику нужна':'ученикам нужна'} помощь по этой теме.`:'Пока нет ответов с просьбой о помощи.';
+function render(){const lesson=active();if(!lesson)return;const required=['#stat-responses','#stat-lessons','#stat-help','#active-subject','#active-title','#active-class','#active-code','#chart-total','#lesson-select','#bar-chart','#lesson-list','#empty-question','#question-list','#student-subject','#feedback-title','#teacher-qr'];if(required.some(selector=>!$(selector)))return;activeCode=lesson.code;renderStats();$('#active-subject').textContent=lesson.subject;$('#active-title').textContent=lesson.title;$('#active-class').textContent=lesson.className+' · '+lesson.created;$('#active-code').textContent=lesson.code;$('#chart-total').textContent=lesson.responses.length;$('#lesson-select').innerHTML=db.lessons.map(x=>`<option value="${esc(x.code)}" ${x.code===lesson.code?'selected':''}>${esc(x.title)}</option>`).join('');
+$('#bar-chart').innerHTML=feedback(lesson)
 $('#lesson-list').innerHTML=lessonList(db.lessons.slice(0,5));questions(db.lessons,true);drawQr(lesson.code)}
 function drawQr(code){const box=$('#teacher-qr');box.innerHTML='<img src="./assets/icon-square.svg" alt="QR">';if(window.QRCode){try{box.innerHTML='';new QRCode(box,{text:location.href.split('#')[0]+'#lesson='+encodeURIComponent(code),width:48,height:48,colorDark:'#342c3a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}catch{}}}
 function switchDemo(name){
@@ -21,6 +22,10 @@ function switchDemo(name){
   if(name==='teacher')setTeacherTab(tab,false,detail)
 }
 function showView(name){if(accountProfile)name=accountProfile.role
+closeProfile()
+if(location.hash==='#tab=profile')history.replaceState(null,'',returnHash||'#tab=overview')
+const initial=(accountProfile?.display_name||(name==='student'?'Ученик':'Анна')).slice(0,1).toUpperCase()
+document.querySelectorAll('.avatar').forEach(el=>el.textContent=initial)
 const student=name==='student';document.body.classList.toggle('student-session',student);$('#teacher-view').hidden=student;$('#student-view').hidden=!student;document.querySelectorAll('.mode-button').forEach(b=>b.classList.toggle('active',b.dataset.view===name));$('.mode-switch').hidden=!!accountProfile
 $('.hint').hidden=cloudActive
 $('#student-answers-panel .muted').textContent=cloudActive?'Здесь видны только твои вопросы.':'В демо видны все вопросы из этого браузера.'
@@ -28,8 +33,7 @@ if(student){
 showStudentPanel('respond')
 resetFeedbackSlider()
 $('#join-form').hidden=false;$('#feedback-form').hidden=true;$('#success-card').hidden=true;$('#lesson-code').value=location.hash.startsWith('#lesson=')?location.hash.slice(8,14):'';if($('#lesson-code').value)joinLesson($('#lesson-code').value)}}
-document.querySelectorAll('.mode-button').forEach(b=>b.addEventListener('click',()=>switchDemo(b.dataset.view)));$('#open-create').addEventListener('click',()=>{$('#modal').hidden=false;$('#new-title').focus()});$('#close-modal').addEventListener('click',()=>$('#modal').hidden=true);$('#modal').addEventListener('click',e=>{if(e.target.id==='modal')$('#modal').hidden=true});document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#modal').hidden=true});
-$('#create-form').onsubmit=e=>createLesson(e,()=>{$('#modal').hidden=true;setTeacherTab(tab,false)})
+document.querySelectorAll('.mode-button').forEach(b=>b.addEventListener('click',()=>switchDemo(b.dataset.view)))
 
 async function joinLesson(code){code=code.trim().toUpperCase()
 reloadDemoData()
@@ -68,7 +72,7 @@ $('#feedback-form').addEventListener('submit',async e=>{
       try{await loadCloudData(accountProfile)}catch(refreshError){console.error('Ответ сохранён, но данные урока не обновились:',refreshError)}
     }else{
       const previous=structuredClone(db)
-      lesson.responses.push({level:selectedLevel,time:Date.now()});
+      lesson.responses.push({level:selectedLevel,score:Math.round(+slider.value/25)+1,time:Date.now()});
       if(question)lesson.questions.unshift({id:'q'+Math.random().toString(36).slice(2,10),created:new Date().toISOString(),text:question,authorId:studentId,answer:''});
       try{save()}catch{db=previous;throw Error('Не хватает места в демо. Убери фото или освободи место.')}
       submitted=true;
@@ -101,7 +105,6 @@ $('#another-answer').addEventListener('click',()=>{
 });
 $('#scan-qr').addEventListener('click',()=>$('#qr-file').click());$('#qr-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;if(!('BarcodeDetector'in window)){notify('Фото QR недоступно в этом браузере — введи код вручную');return}try{const bitmap=await createImageBitmap(file);const detector=new BarcodeDetector({formats:['qr_code']});const found=await detector.detect(bitmap);if(found[0]?.rawValue){try{const u=new URL(found[0].rawValue);const code=u.hash.startsWith('#lesson=')?decodeURIComponent(u.hash.slice(8)):found[0].rawValue;$('#lesson-code').value=code}catch{$('#lesson-code').value=found[0].rawValue}notify('Код QR распознан')}else notify('QR-код не найден на фото')}catch{notify('Не удалось прочитать фото QR-кода')}finally{e.target.value=''}});
 
-
 const field=$('#student-question'),fileInput=$('#photo-file'),preview=$('#photo-preview')
 let photo='',processing=false
 function clearPhoto(){
@@ -112,11 +115,7 @@ function clearPhoto(){
 }
 $('#remove-photo').onclick=clearPhoto
 $('#attach-photo').onclick=()=>fileInput.click()
-fileInput.onchange=async()=>{
-  const file=fileInput.files[0]
-  if(!file)return
-  processing=true
-  try{
+async function compressPhoto(file){
     if(file.size>12000000)throw Error('Выбери фото до 12 МБ')
     const bitmap=await createImageBitmap(file)
     const canvas=document.createElement('canvas'),scale=Math.min(1,1200/Math.max(bitmap.width,bitmap.height))
@@ -124,21 +123,30 @@ fileInput.onchange=async()=>{
     canvas.height=Math.round(bitmap.height*scale)
     canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height)
     bitmap.close()
-    photo=canvas.toDataURL('image/jpeg',.78)
+    return canvas.toDataURL('image/jpeg',.78)
+}
+fileInput.onchange=async()=>{
+  const file=fileInput.files[0]
+  if(!file)return
+  processing=true
+  try{
+
+    photo=await compressPhoto(file)
     preview.querySelector('img').src=photo
     preview.hidden=false
   }catch(error){clearPhoto();notify(error.message||'Не удалось открыть фото')}
   finally{processing=false}
 }
-document.querySelectorAll('[data-format]').forEach(b=>b.onclick=()=>{
-  const start=field.selectionStart,end=field.selectionEnd,mark=b.dataset.format
+document.querySelectorAll('[data-format]').forEach(b=>b.onclick=()=>formatSelection(field,b.dataset.format))
+function formatSelection(field,mark){
+  const start=field.selectionStart,end=field.selectionEnd
   const word=field.value.slice(start,end)||'текст'
   if(field.value.length+mark.length*2+(start===end?word.length:0)>field.maxLength)return
   field.setRangeText(mark+word+mark,start,end)
   field.focus()
   field.setSelectionRange(start+mark.length,start+mark.length+word.length)
-  field.dispatchEvent(new Event('input'))
-})
+  field.dispatchEvent(new Event('input',{bubbles:true}))
+}
 function formatted(value){
   return esc(value).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/_([^_\n]+)_/g,'<em>$1</em>').replace(/~~([^~\n]+)~~/g,'<s>$1</s>')
 }
@@ -151,8 +159,8 @@ function questionHTML(value){
     try{
       const {body,path}=JSON.parse(value)
       if(typeof body==='string'&&typeof path==='string'){
-        const pic=!cloudActive&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Фото к вопросу" src="${path}">`:
-          /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.jpg$/.test(path)?`<img class="question-photo" alt="Фото к вопросу" data-photo="${path}">`:''
+        const pic=!cloudActive&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" src="${path}">`:
+          /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.jpg$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" data-photo="${path}">`:''
         return formatted(body)+pic
       }
     }catch{}
@@ -179,7 +187,6 @@ async function composeQuestion(lesson){
   }
   return JSON.stringify({ponyal:1,body,path})
 }
-
 
 const slider=$('#understanding-slider'),face=$('#mood-face'),body=face.querySelector('.face-body'),eyes=face.querySelector('.face-eyes'),mouth=face.querySelector('.face-mouth');const shell=document.createElement('div');shell.className='range-shell';slider.parentNode.insertBefore(shell,slider);shell.appendChild(slider);const knob=document.createElement('span');knob.className='range-knob';knob.setAttribute('aria-hidden','true');shell.appendChild(knob);const moodNames=['Не понял совсем','Почти не понял','Понял частично','Почти всё понял','Всё понял'];const levels=['help','help','almost','almost','understood'];const colors=['#e47d79','#e9a05d','#e6bd5d','#a8c875','#67b887'];const darks=['#923f48','#9b542e','#86672d','#536e37','#285a40'];let knobAnimation=null;function mixColor(a,b,t){const x=a.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16)),y=b.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16));return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join('')}function paintFace(value,commit=false){const p=Math.max(0,Math.min(100,value)),at=p/25,lo=Math.min(3,Math.floor(at)),t=at-lo,stop=Math.min(4,Math.round(at)),fill=mixColor(colors[lo],colors[Math.min(4,lo+1)],t),dark=mixColor(darks[lo],darks[Math.min(4,lo+1)],t);body.style.fill=fill;body.style.stroke=dark;eyes.style.fill=dark;mouth.style.stroke=dark;const d=`M35 62 Q50 ${(38+p*.48).toFixed(1)} 65 62`;mouth.setAttribute('d',d);mouth.style.d=`path('${d}')`;face.dataset.level=String(stop+1);const moodLabel=$('#mood-label');if(moodLabel)moodLabel.textContent=moodNames[stop];if(commit){selectedLevel=levels[stop];const sendButton=$('#send-answer');if(sendButton&&!answerSubmitting)sendButton.disabled=false}}
 function resetFeedbackSlider(){
@@ -219,10 +226,57 @@ slider.onkeydown=e=>{
 }
 resetFeedbackSlider()
 
-
-
 const teacherContent=$('.teacher-content'), overviewMarkup=teacherContent.innerHTML
 const drafts=new Map()
+function unpack(value=''){
+  if(value.startsWith('{"ponyal":1,')){
+    try{
+      const {body,path}=JSON.parse(value)
+      if(typeof body==='string'&&typeof path==='string')return {body,path}
+    }catch{}
+  }
+  return {body:value,path:''}
+}
+function replyEditor(q){
+  const {body,path}=drafts.get(q.id)||unpack(q.answer)
+  return `<div class="reply-editor">
+    <div class="editor-tools">
+      <button type="button" data-mark="**" aria-label="Жирный"><b>Ж</b></button>
+      <button type="button" data-mark="_" aria-label="Курсив"><i>К</i></button>
+      <button type="button" data-mark="~~" aria-label="Зачёркнутый"><s>З</s></button>
+      <button type="button" data-attach>＋ Фото</button>
+      <input hidden class="reply-file" type="file" accept="image/*">
+    </div>
+    <textarea class="teacher-reply" aria-label="Ответ учителя" maxlength="2000" rows="2" placeholder="Ответ учителя…">${esc(body)}</textarea>
+    <p class="reply-preview">${formatted(body)}</p>
+    <div class="reply-picture">${replyPhoto(path)}</div>
+    <button type="button" class="secondary reply-send">Сохранить ответ</button>
+  </div>`
+}
+function replyPhoto(path){
+  if(!path)return ''
+  const pic=path.startsWith('data:image/jpeg;base64,')?`<img class="question-photo" alt="Фото к ответу" src="${esc(path)}">`:questionHTML(JSON.stringify({ponyal:1,body:'',path}))
+  return pic+'<button type="button" class="back" data-detach>Убрать фото</button>'
+}
+function updateDraft(row,path){
+  const id=row.dataset.q
+  const original=db.lessons.flatMap(l=>l.questions).find(q=>q.id===id)
+  const body=row.querySelector('textarea').value
+  drafts.set(id,{body,path:path??drafts.get(id)?.path??unpack(original?.answer).path})
+  row.querySelector('.reply-preview').innerHTML=formatted(body)
+  if(path!==undefined)row.querySelector('.reply-picture').innerHTML=replyPhoto(path)
+}
+teacherContent.onchange=async e=>{
+  if(!e.target.matches('.reply-file'))return
+  const file=e.target.files[0],row=e.target.closest('[data-q]')
+  if(!file)return
+  row.inert=true
+  try{
+    const path=await compressPhoto(file)
+    if(row.isConnected)updateDraft(row,path)
+  }catch{notify('Не удалось открыть фото. Выбери изображение до 12 МБ.')}
+  finally{row.inert=false;e.target.value=''}
+}
 let tab='overview',detail='',studentLesson=''
 function renderStats(){
   const today=new Date(), yesterday=new Date()
@@ -237,8 +291,28 @@ function renderStats(){
   trend.dataset.direction=trend.textContent
   trend.title=prev?'Вчера — '+prev:'Нет данных за вчера'
 }
+function feedback(lesson,mini=false){
+  const counts=[0,0,0,0,0]
+  let low=0,mid=0
+  for(const r of lesson.responses){
+    if(r.score>=1&&r.score<=5)counts[r.score-1]++
+    else if(r.level==='understood')counts[4]++
+    else if(r.level==='help')low++
+    else mid++
+  }
+  const max=Math.max(...counts,1)
+  const legacy=low+mid?`Старые ответы без точной оценки · 1–2: ${low} · 3–4: ${mid}`:''
+  const summary=counts.map((n,i)=>moodNames[i]+': '+n).join(', ')
+  const bars=counts.map((n,i)=>`<span class="score-column" title="${moodNames[i]} · ${n}">
+    <span class="score-track"><i style="--fill:${colors[i]};height:${n/max*100}%"></i></span>
+    <b>${n}</b>${mini?'':`<span>${moodNames[i]}</span>`}</span>`).join('')
+  const help=counts[0]+counts[1]+low
+  return `<span class="scores${mini?' mini':''}" role="img" aria-label="${summary} ${legacy}">${bars}</span>`+
+    (legacy?`<span class="old-scores">${legacy}</span>`:'')+
+    (mini?'':`<p class="score-note">${lesson.responses.length?'Нужна помощь · '+help:'Пока нет ответов'}</p>`)
+}
 function lessonList(items){
-  return items.map(l=>`<button type="button" class="lesson-item lesson-open" data-lesson="${esc(l.code)}"><span><b>${esc(l.title)}</b><small>${esc(l.subject)} · ${esc(l.className)} · ${esc(l.created)}</small></span><strong>${l.responses.length} отв.</strong></button>`).join('')||'<p>Пока нет уроков</p>'
+  return items.map(l=>`<button type="button" class="lesson-item lesson-open" data-lesson="${esc(l.code)}"><span><b>${esc(l.title)}</b><small>${esc(l.subject)} · ${esc(l.className)} · ${esc(l.created)}</small></span>${tab==='lessons'?`<span class="mini-wrap">${feedback(l,true)}</span>`:''}<strong>${l.responses.length} отв.</strong></button>`).join('')||'<p>Пока нет уроков</p>'
 }
 function questions(items,brief=false){
   const list=items.flatMap(l=>l.questions.map(q=>({q,l}))).sort((a,b)=>Date.parse(b.q.created||0)-Date.parse(a.q.created||0))
@@ -247,19 +321,71 @@ function questions(items,brief=false){
   $('#question-list').innerHTML=(brief?list.slice(0,5):list).map(({q,l})=>`
     <article class="question" data-q="${esc(q.id)}">
       <div class="question-copy"><p>${questionHTML(q.text)}</p><small>${esc(l.title)} · ${esc(l.className)}</small>
-      ${brief?'':`<textarea class="teacher-reply" aria-label="Ответ учителя" maxlength="2000" rows="2" placeholder="Ответ учителя…">${esc(drafts.get(q.id)??q.answer??'')}</textarea>
-      <button type="button" class="secondary reply-send">Сохранить ответ</button>`}</div>
+      ${brief?'':replyEditor(q)}</div>
+
       <button class="question-delete" type="button" aria-label="Удалить вопрос"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
     </article>`).join('')+(brief&&list.length?'<button class="back" data-all>Все вопросы и ответы →</button>':'')
   loadPhotos()
 }
+function highlight(group){
+  const active=group.querySelector('.active')
+  group.classList.toggle('selected',!!active)
+  if(!active||!active.offsetWidth)return
+  for(const [key,value] of Object.entries({x:active.offsetLeft,y:active.offsetTop,w:active.offsetWidth,h:active.offsetHeight})){
+    group.style.setProperty('--'+key,value+'px')
+  }
+}
+const observer=new ResizeObserver(entries=>entries.forEach(e=>highlight(e.target)))
+for(const group of [$('.sidebar nav'),$('.student-tabs')])observer.observe(group)
+function reveal(node){
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    node.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:300,easing:'ease-out'})
+}
+const profile=$('#profile-view')
+let returnHash=''
+function closeProfile(){
+  if(profile.hidden)return
+  profile.hidden=true
+  const student=document.body.classList.contains('student-session')
+  $('#teacher-view').hidden=student
+  $('#student-view').hidden=!student
+  $('.school').classList.remove('active')
+  highlight($('.sidebar nav'))
+}
+function openProfile(){
+  if(!profile.hidden||!authModal.hidden)return
+  const student=!$('#student-view').hidden
+  const name=accountProfile?.display_name||(student?'Ученик':'Анна')
+  returnHash=location.hash
+  location.hash='tab=profile'
+  $('#teacher-view').hidden=$('#student-view').hidden=true
+  $('.school').classList.add('active')
+  const questions=db.lessons.flatMap(l=>l.questions)
+  profile.innerHTML=`<button class="back" type="button">← Вернуться</button>
+    <p class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</p><h1>${esc(name)}</h1>
+    <p class="muted">${student?'Ученик':'Учитель'} · ${cloudActive?'Моя школа':'Демоверсия'}</p>
+    <dl><dt>Уроки</dt><dd>${db.lessons.length}</dd>
+    <dt>Вопросы${!cloudActive?' в демо':''}</dt><dd>${questions.length}</dd>
+    <dt>С ответом учителя</dt><dd>${questions.filter(q=>q.answer).length}</dd></dl>`
+  profile.querySelector('button').onclick=()=>{closeProfile();location.hash=returnHash}
+  profile.hidden=false
+  window.scrollTo({top:0,behavior:'instant'})
+  reveal(profile)
+}
+document.querySelectorAll('[data-profile]').forEach(b=>b.onclick=openProfile)
 function setTeacherTab(section,update=true,code=''){
   if(accountProfile?.role==='student')return
+  closeProfile()
+  if(section!==tab||detail!==code){
+    if(!slot.inert)toggleCreate(false)
+    reveal(teacherContent)
+  }
   tab=section
   detail=code
   const overview=tab==='overview'
   if(update)location.hash='tab='+tab+(code?'&lesson='+code:'')
   document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.section===tab))
+  highlight($('.sidebar nav'))
   for(const s of ['.metric-rail','.crumb','#overview'])$(s).hidden=!overview
   if(!overview&&tab!=='join')teacherContent.innerHTML=overviewMarkup
   if(section==='join'){teacherContent.innerHTML=`<section class="join-screen"><div class="join-layout"><div class="join-left"><div class="join-controls"><label for="join-lesson-select">Урок</label><select id="join-lesson-select">${db.lessons.map(lesson=>`<option value="${esc(lesson.code)}">${esc(lesson.title)} · ${esc(lesson.className)}</option>`).join('')}</select><button class="primary" id="join-create-lesson">＋ Создать урок</button></div><div class="join-code"><small>КОД УРОКА</small><b id="join-code-value"></b></div></div><div class="join-qr">QR-код появится здесь</div></div></section>`;initJoin();return}
@@ -281,21 +407,23 @@ function setTeacherTab(section,update=true,code=''){
   teacherContent.innerHTML='<section class="card teacher-tab-page"></section>'
   const page=teacherContent.firstChild
   if(tab==='lessons'&&!lesson){
-    page.innerHTML=`<div class="card-head"><h2>Уроки</h2><button class="primary" data-create>＋ Создать урок</button></div><div class="lesson-list">${lessonList(db.lessons)}</div>`
+    page.innerHTML=`<div class="card-head"><h2>Уроки</h2><button class="primary" data-create aria-expanded="${!slot.inert}">＋ Создать урок</button></div><div class="lesson-list">${lessonList(db.lessons)}</div>`
     return
   }
-  if(lesson)page.innerHTML=`<button class="back" data-back>← Все уроки</button><h1 class="lesson-detail-title">${esc(lesson.title)}</h1><p class="lesson-detail-class">Класс ${esc(lesson.className)} · ${esc(lesson.subject)}</p><div class="code"><span><small>КОД УРОКА</small><b>${esc(lesson.code)}</b></span></div>`
+  if(lesson)page.innerHTML=`<button class="back" data-back>← Все уроки</button><div class="lesson-detail"><div><h1 class="lesson-detail-title">${esc(lesson.title)}</h1><p class="lesson-detail-class">Класс ${esc(lesson.className)} · ${esc(lesson.subject)}</p><div class="code"><span><small>КОД УРОКА</small><b>${esc(lesson.code)}</b></span></div></div><section class="detail-feedback"><p class="eyebrow">ОБРАТНАЯ СВЯЗЬ</p><h2>Как класс понял тему</h2><div class="chart-total"><b>${lesson.responses.length}</b> ответов</div>${feedback(lesson)}</section></div>`
   page.append(panel)
   questions(lesson?[lesson]:db.lessons)
 }
 function route(){
   const params=new URLSearchParams(location.hash.slice(1)), section=params.get('tab')||'overview'
+  if(section==='profile')return openProfile()
+  closeProfile()
   if(!$('#teacher-view').hidden&&['overview','lessons','questions','join'].includes(section)&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
 }
 window.addEventListener('hashchange',route)
 document.querySelectorAll('.nav-link').forEach(b=>b.onclick=()=>setTeacherTab(b.dataset.section))
 teacherContent.oninput=e=>{
-  if(e.target.matches('.teacher-reply'))drafts.set(e.target.closest('[data-q]').dataset.q,e.target.value)
+  if(e.target.matches('.teacher-reply'))updateDraft(e.target.closest('[data-q]'))
 }
 teacherContent.onclick=async e=>{
   const b=e.target.closest('button')
@@ -306,41 +434,57 @@ teacherContent.onclick=async e=>{
   if(b.hasAttribute('data-back'))return setTeacherTab('lessons')
   const row=b.closest('[data-q]')
   if(!row)return
+  if(b.dataset.mark)return formatSelection(row.querySelector('textarea'),b.dataset.mark)
+  if(b.hasAttribute('data-attach'))return row.querySelector('.reply-file').click()
+  if(b.hasAttribute('data-detach'))return updateDraft(row,'')
+  if(!b.matches('.reply-send,.question-delete'))return
   reloadDemoData()
   const id=row.dataset.q,l=db.lessons.find(l=>l.questions.some(q=>q.id===id)),q=l?.questions.find(q=>q.id===id)
   if(!q)return notify('Вопрос уже удалён')
-  const remove=b.matches('.question-delete'), answer=row.querySelector('textarea')?.value.trim()
-  if(!remove&&!answer)return notify('Напиши ответ')
-  b.disabled=true
+  const remove=b.matches('.question-delete'),body=row.querySelector('textarea')?.value.trim()
+  const previous=unpack(q.answer).path
+  let path=remove?'':drafts.get(id)?.path??previous
+  if(!remove&&!body&&!path)return notify('Напиши ответ или добавь фото')
+  row.inert=true
+  const prefix=l.dbId+'/'+q.authorId+'/'
+  let uploaded=''
   try{
+    if(cloudActive&&path.startsWith('data:')){
+      const blob=await (await fetch(path)).blob()
+      path=prefix+crypto.randomUUID()+'.jpg'
+      const upload=await supabaseClient.storage.from('question-photos').upload(path,blob)
+      if(upload.error)throw upload.error
+      uploaded=path
+    }
+    const answer=path?JSON.stringify({ponyal:1,body,path}):body
+
     if(cloudActive){
       const table=supabaseClient.from('questions')
       const result=await (remove?table.delete():table.update({teacher_answer:answer})).eq('id',id).select('id').single()
-      if(result.error)throw result.error
+      if(result.error){
+        if(uploaded)await supabaseClient.storage.from('question-photos').remove([uploaded])
+        throw result.error
+      }
+      const discarded=[previous,remove?unpack(q.text).path:''].filter(p=>p&&p!==path&&p.startsWith(prefix))
+      if(discarded.length)await supabaseClient.storage.from('question-photos').remove(discarded).catch(()=>{})
     }
     if(remove){
       l.questions=l.questions.filter(x=>x.id!==id)
-      if(cloudActive&&q.text.startsWith('{"ponyal":1,')){
-        try{
-          const path=JSON.parse(q.text).path
-          if(path?.startsWith(l.dbId+'/'+q.authorId+'/'))await supabaseClient.storage.from('question-photos').remove([path])
-        }catch{}
-      }
+
     }
     else q.answer=answer
     save()
     drafts.delete(id)
     if(remove)setTeacherTab(tab,false,detail)
     notify(remove?'Вопрос удалён':'Ответ сохранён')
-  }catch(error){notify('Не удалось сохранить изменения. '+error.message)}
-  finally{b.disabled=false}
+  }catch(error){reloadDemoData();notify('Не удалось сохранить изменения. '+error.message)}
+  finally{row.inert=false}
 }
 
-
 async function renderStudentAnswers(){if(cloudActive)await loadCloudData(accountProfile);else reloadDemoData();drawAnswers()}
-function drawAnswers(){const entries=db.lessons.flatMap(lesson=>lesson.questions.map(question=>({lesson,question:typeof question==='string'?{text:question,answer:'',authorId:null}:question})));$('#student-answers-list').innerHTML=entries.length?entries.map(({lesson,question})=>`<article class="student-qa"><div class="student-qa-head"><strong>${cloudActive||question.authorId===studentId?'Ваш вопрос':'Вопрос ученика'}</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div><p class="student-qa-question">${questionHTML(question.text)}</p><div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?esc(question.answer):'Пока ожидает ответа учителя.'}</p></div></article>`).join(''):'<p class="empty">Пока нет вопросов. Задайте вопрос после ответа на урок.</p>';loadPhotos()}function showStudentPanel(name){const answers=name==='answers';$('#student-response-panel').hidden=answers;$('#student-answers-panel').hidden=!answers;document.querySelectorAll('.student-tab').forEach(button=>button.classList.toggle('active',button.dataset.studentPanel===name));if(answers)renderStudentAnswers().catch(()=>notify('Не удалось обновить ответы'))}document.querySelectorAll('.student-tab').forEach(button=>button.addEventListener('click',()=>showStudentPanel(button.dataset.studentPanel)));
+function drawAnswers(){const entries=db.lessons.flatMap(lesson=>lesson.questions.map(question=>({lesson,question:typeof question==='string'?{text:question,answer:'',authorId:null}:question})));$('#student-answers-list').innerHTML=entries.length?entries.map(({lesson,question})=>`<article class="student-qa"><div class="student-qa-head"><strong>${cloudActive||question.authorId===studentId?'Ваш вопрос':'Вопрос ученика'}</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div><p class="student-qa-question">${questionHTML(question.text)}</p><div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div></article>`).join(''):'<p class="empty">Пока нет вопросов. Задайте вопрос после ответа на урок.</p>';loadPhotos()}function showStudentPanel(name){const answers=name==='answers';$('#student-response-panel').hidden=answers;$('#student-answers-panel').hidden=!answers;document.querySelectorAll('.student-tab').forEach(button=>button.classList.toggle('active',button.dataset.studentPanel===name));highlight($('.student-tabs'));reveal($(answers?'#student-answers-panel':'#student-response-panel'));if(answers)renderStudentAnswers().catch(()=>notify('Не удалось обновить ответы'))}document.querySelectorAll('.student-tab').forEach(button=>button.addEventListener('click',()=>showStudentPanel(button.dataset.studentPanel)));
 
-const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#auth-form');let authMode='login',supabaseClient=null,accountProfile=null;const backendConfig=window.PONYAL_BACKEND_CONFIG||{};if(backendConfig.url&&backendConfig.publishableKey&&window.supabase?.createClient){supabaseClient=window.supabase.createClient(backendConfig.url,backendConfig.publishableKey)}backendConfig.teacherEmail=localStorage.getItem('ponyal-teacher')||backendConfig.teacherEmail;function setAuthMode(mode){authMode=mode;const signup=mode==='signup';document.querySelectorAll('[data-auth-mode]').forEach(button=>button.classList.toggle('active',button.dataset.authMode===mode));$('#auth-title').textContent=signup?'Создать аккаунт ученика':'Войти в ПОНЯЛ?';$('#auth-name').hidden=!signup;$('#auth-name-label').hidden=!signup;$('#auth-name').required=signup;$('#auth-password').autocomplete=signup?'new-password':'current-password';$('#auth-submit').textContent=signup?'Создать аккаунт':'Войти';$('#auth-error').textContent=''}document.querySelectorAll('[data-auth-mode]').forEach(button=>button.addEventListener('click',()=>setAuthMode(button.dataset.authMode)));authButton.addEventListener('click',async()=>{if(accountProfile&&supabaseClient){await supabaseClient.auth.signOut();accountProfile=null;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';pendingCloudSubmission=null;cloudActive=false;db={lessons:[]};activeCode='';authButton.textContent='Войти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;notify('Вы вышли из аккаунта');return}authModal.hidden=false;if(!supabaseClient)$('#auth-error').textContent='Вход включится после подключения проекта Supabase. Сейчас демо открыто без аккаунта.'});$('#auth-close').addEventListener('click',()=>authModal.hidden=true);authModal.addEventListener('click',event=>{if(event.target===authModal)authModal.hidden=true});async function applyAccount(user){if(!supabaseClient||!user)return;const result=await supabaseClient.from('profiles').select('id,display_name,role').eq('id',user.id).single();if(result.error)throw result.error;accountProfile=result.data;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';activeCode='';await loadCloudData(accountProfile);
+const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#auth-form');let authMode='login',supabaseClient=null,accountProfile=null;const backendConfig=window.PONYAL_BACKEND_CONFIG||{};if(backendConfig.url&&backendConfig.publishableKey&&window.supabase?.createClient){supabaseClient=window.supabase.createClient(backendConfig.url,backendConfig.publishableKey)}backendConfig.teacherEmail=localStorage.getItem('ponyal-teacher')||backendConfig.teacherEmail;function setAuthMode(mode){authMode=mode;const signup=mode==='signup';document.querySelectorAll('[data-auth-mode]').forEach(button=>button.classList.toggle('active',button.dataset.authMode===mode));$('#auth-title').textContent=signup?'Создать аккаунт ученика':'Войти в ПОНЯЛ?';$('#auth-name').hidden=!signup;$('#auth-name-label').hidden=!signup;$('#auth-name').required=signup;$('#auth-password').autocomplete=signup?'new-password':'current-password';$('#auth-submit').textContent=signup?'Создать аккаунт':'Войти';$('#auth-error').textContent=''}document.querySelectorAll('[data-auth-mode]').forEach(button=>button.addEventListener('click',()=>setAuthMode(button.dataset.authMode)));authButton.addEventListener('click',async()=>{if(accountProfile&&supabaseClient){await supabaseClient.auth.signOut();closeProfile();inlineForm.reset();profile.replaceChildren();accountProfile=null;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';pendingCloudSubmission=null;cloudActive=false;db={lessons:[]};activeCode='';authButton.textContent='Войти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;notify('Вы вышли из аккаунта');return}authModal.hidden=false;if(!supabaseClient)$('#auth-error').textContent='Вход включится после подключения проекта Supabase. Сейчас демо открыто без аккаунта.'});$('#auth-close').addEventListener('click',()=>authModal.hidden=true);authModal.addEventListener('click',event=>{if(event.target===authModal)authModal.hidden=true});async function applyAccount(user){if(!supabaseClient||!user)return;const result=await supabaseClient.from('profiles').select('id,display_name,role').eq('id',user.id).single();if(result.error)throw result.error;accountProfile=result.data;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';activeCode='';await loadCloudData(accountProfile);
   if(accountProfile.role==='teacher'&&user.email)localStorage.setItem('ponyal-teacher',user.email)
   const name=accountProfile.display_name||'Учитель'
   $('.teacher b').textContent=name
@@ -348,7 +492,7 @@ const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#au
   if(accountProfile.role==='teacher'){setTeacherTab('overview',false)}
 authButton.textContent=(accountProfile.display_name||user.email)+' · Выйти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);showView(accountProfile.role==='teacher'?'teacher':'student');authModal.hidden=true;authForm.reset();route();notify('Вход выполнен')}authForm.addEventListener('submit',async event=>{event.preventDefault();$('#auth-error').textContent='';if(!supabaseClient){$('#auth-error').textContent='Сначала подключите Supabase в src/backend-config.js. Откройте supabase/README.md.';return}const email=$('#auth-email').value.trim(),password=$('#auth-password').value;if($('#auth-submit').disabled)return;$('#auth-submit').disabled=true;try{if(authMode==='signup'){const result=await supabaseClient.auth.signUp({email,password,options:{data:{display_name:$('#auth-name').value.trim()}}});if(result.error)throw result.error;if(!result.data.session){$('#auth-error').textContent='Проверь почту и подтверди аккаунт, затем войди.';return}await applyAccount(result.data.user)}else{const result=await supabaseClient.auth.signInWithPassword({email,password});if(result.error)throw result.error;await applyAccount(result.data.user)}}catch(error){$('#auth-error').textContent=/rate limit/i.test(error.message)?'Лимит писем исчерпан. Попробуй позже или войди в демо.':error.message||'Не удалось войти.'}finally{$('#auth-submit').disabled=false}});if(supabaseClient){document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;$('#auth-note').textContent='Войди в аккаунт, чтобы открыть сохранённые уроки и ответы.';supabaseClient.auth.getSession().then(({data})=>{if(data.session)applyAccount(data.session.user).catch(error=>{$('#auth-error').textContent=error.message})})}
 
-async function loadCloudData(profile){cloudActive=true;let rows=[];if(profile.role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at),responses(id,understanding,created_at)').order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(row.responses||[]).map(response=>({time:response.created_at,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',authorId:question.student_id,created:question.created_at}))}))};activeCode=active()?.code||''}
+async function loadCloudData(profile){cloudActive=true;let rows=[];if(profile.role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at),responses(id,understanding,created_at)').order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,created_at),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(row.responses||[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',authorId:question.student_id,created:question.created_at}))}))};activeCode=active()?.code||''}
 
 // Keep unauthenticated visitors on the account screen, with an explicit local demo path.
 const authDemoButton=document.createElement('button');
@@ -413,13 +557,13 @@ authDemoButton.addEventListener('click',()=>{
   authModal.hidden=true;
   authButton.textContent='Демо · Войти';
   document.querySelectorAll('.mode-button').forEach(button=>button.hidden=false);
+  if(!slot.inert)toggleCreate(false)
   showView('teacher');
   setTeacherTab('overview',false)
   if(location.hash.startsWith('#lesson='))showView('student')
   else route()
   notify('Открыта демоверсия без аккаунта')
 });
-
 
 document.querySelectorAll('.brand').forEach(link=>link.onclick=e=>{
   e.preventDefault()
@@ -438,7 +582,7 @@ function reloadDemoData(){
 
 let refreshing=false
 async function refreshData(button){
-  if(refreshing||!authModal.hidden)return
+  if(!profile.hidden||teacherContent.querySelector(".question[inert]")||refreshing||!authModal.hidden)return
   refreshing=true
   button?.classList.add('is-refreshing')
   try{
@@ -465,14 +609,39 @@ setInterval(()=>{
   if(accountProfile?.role==='teacher'&&tab!=='join'||accountProfile?.role==='student'&&!$('#student-answers-panel').hidden)refreshData()
 },5000)
 
-
-function initJoin(){
-  const left=$('.join-left'), controls=$('.join-controls'), pick=$('#join-lesson-select')
+function lessonForm(prefix){
   const form=document.createElement('form')
   form.className='join-inline-create'
-  form.id='join-inline-create'
-  form.innerHTML=`<div class="join-inline-head"><div><p class="eyebrow">НОВЫЙ УРОК</p><h2>Создать урок</h2></div><button class="close join-inline-cancel" type="button" aria-label="Закрыть">×</button></div><p class="muted">После создания появится короткий код для учеников.</p><label for="join-new-title">Тема урока</label><input id="join-new-title" name="title" maxlength="70" placeholder="Например, Клетка и её строение" required><div class="form-row"><div><label for="join-new-subject">Предмет</label><input id="join-new-subject" name="subject" maxlength="30" placeholder="Биология" required></div><div><label for="join-new-class">Класс</label><input id="join-new-class" name="className" maxlength="12" placeholder="7Б" required></div></div><button class="primary full" type="submit">Создать код урока →</button>`;
+  form.id=prefix+'-inline-create'
+  form.innerHTML=`<div class="join-inline-head"><div><p class="eyebrow">НОВЫЙ УРОК</p><h2>Создать урок</h2></div><button class="close join-inline-cancel" type="button" aria-label="Закрыть">×</button></div><p class="muted">После создания появится короткий код для учеников.</p><label for="join-new-title">Тема урока</label><input id="join-new-title" name="title" maxlength="70" placeholder="Например, Клетка и её строение" required><div class="form-row"><div><label for="join-new-subject">Предмет</label><input id="join-new-subject" name="subject" maxlength="30" placeholder="Биология" required></div><div><label for="join-new-class">Класс</label><input id="join-new-class" name="className" maxlength="12" placeholder="7Б" required></div></div><button class="primary full" type="submit">Создать код урока →</button>`.replaceAll("join-new-",prefix+"-new-")
   form.inert=true
+  return form
+}
+const slot=$('#create-slot'),inlineForm=lessonForm('dashboard')
+slot.firstElementChild.append(inlineForm)
+function toggleCreate(open){
+  slot.inert=inlineForm.inert=!open
+  slot.classList.toggle('open',open)
+  const trigger=tab==='overview'?$('#open-create'):$('[data-create]')
+  trigger?.setAttribute('aria-expanded',String(open))
+  if(open){
+    inlineForm.elements.title.focus({preventScroll:true})
+    if(slot.getBoundingClientRect().top<0)slot.scrollIntoView({block:'start'})
+  }else{
+    trigger?.focus({preventScroll:true})
+    inlineForm.reset()
+  }
+}
+$('#open-create').onclick=()=>toggleCreate(slot.inert)
+inlineForm.querySelector('.join-inline-cancel').onclick=()=>toggleCreate(false)
+inlineForm.onkeydown=e=>{if(e.key==='Escape'&&!inlineForm.querySelector('[type=submit]').disabled)toggleCreate(false)}
+inlineForm.onsubmit=e=>createLesson(e,()=>{
+  toggleCreate(false)
+  setTeacherTab(tab,false,detail)
+})
+function initJoin(){
+  const left=$('.join-left'), controls=$('.join-controls'), pick=$('#join-lesson-select')
+  const form=lessonForm('join')
   left.append(form)
   function toggle(open){
     left.classList.toggle('creating-lesson',open)
