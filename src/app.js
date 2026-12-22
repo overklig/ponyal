@@ -13,10 +13,9 @@ function makeCode(){let code;do{const letters=Array.from({length:3},()=>String.f
 const $=s=>document.querySelector(s);const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function save(){if(!cloudActive)localStorage.setItem(KEY,JSON.stringify(db))}function active(){return db.lessons.find(x=>x.code===activeCode)||db.lessons[0]}
 function notify(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2200)}
-function render(){const lesson=active();if(!lesson)return;const required=['#stat-responses','#stat-lessons','#stat-help','#active-subject','#active-title','#active-class','#active-code','#chart-total','#lesson-select','#bar-chart','#lesson-list','#empty-question','#question-list','#student-subject','#feedback-title','#teacher-qr'];if(required.some(selector=>!$(selector)))return;activeCode=lesson.code;renderStats();$('#active-subject').textContent=lesson.subject;$('#active-title').textContent=lesson.title;$('#active-class').textContent=lesson.className+' · '+lesson.created;$('#active-code').textContent=lesson.code;$('#chart-total').textContent=lesson.responses.length;$('#lesson-select').innerHTML=db.lessons.map(x=>`<option value="${esc(x.code)}" ${x.code===lesson.code?'selected':''}>${esc(x.title)}</option>`).join('');
+function render(){const lesson=active();if(!lesson)return;const required=['#stat-responses','#stat-lessons','#stat-help','#active-subject','#active-title','#active-class','#active-code','#chart-total','#lesson-select','#bar-chart','#lesson-list','#empty-question','#question-list','#student-subject','#feedback-title'];if(required.some(selector=>!$(selector)))return;activeCode=lesson.code;renderStats();$('#active-subject').textContent=lesson.subject;$('#active-title').textContent=lesson.title;$('#active-class').textContent=lesson.className+' · '+lesson.created;$('#active-code').textContent=lesson.code;$('#chart-total').textContent=lesson.responses.length;$('#lesson-select').innerHTML=db.lessons.map(x=>`<option value="${esc(x.code)}" ${x.code===lesson.code?'selected':''}>${esc(x.title)}</option>`).join('');
 $('#bar-chart').innerHTML=feedback(lesson)
-$('#lesson-list').innerHTML=lessonList(db.lessons.slice(0,5));questions(db.lessons,true);drawQr(lesson.code)}
-function drawQr(code){const box=$('#teacher-qr');box.innerHTML='<img src="./assets/icon-square.svg" alt="QR">';if(window.QRCode){try{box.innerHTML='';new QRCode(box,{text:location.href.split('#')[0]+'#lesson='+encodeURIComponent(code),width:48,height:48,colorDark:'#342c3a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}catch{}}}
+$('#lesson-list').innerHTML=lessonList(db.lessons.slice(0,5));questions(db.lessons,true)}
 function switchDemo(name){
   showView(name)
   if(name==='teacher')setTeacherTab(tab,false,detail)
@@ -244,6 +243,14 @@ slider.onkeydown=e=>{
 }
 resetFeedbackSlider()
 
+function copyCodeButton(target){
+  return `<button type="button" class="copy-code" data-copy-code="${target}" aria-label="Скопировать код урока">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+      <rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+    </svg><span>Скопировать</span>
+  </button>`
+}
+$('#active-code').closest('.code').insertAdjacentHTML('beforeend',copyCodeButton('active-code'))
 const teacherContent=$('.teacher-content'), overviewMarkup=teacherContent.innerHTML
 const drafts=new Map()
 function unpack(value=''){
@@ -416,7 +423,7 @@ function setTeacherTab(section,update=true,code=''){
   highlight($('.sidebar nav'))
   for(const s of ['.metric-rail','.crumb','#overview'])$(s).hidden=!overview
   if(!overview&&tab!=='join')teacherContent.innerHTML=overviewMarkup
-  if(section==='join'){teacherContent.innerHTML=`<section class="join-screen"><div class="join-layout"><div class="join-left"><div class="join-controls"><label for="join-lesson-select">Урок</label><select id="join-lesson-select">${db.lessons.map(lesson=>`<option value="${esc(lesson.code)}">${esc(lesson.title)} · ${esc(lesson.className)}</option>`).join('')}</select><button class="primary" id="join-create-lesson">＋ Создать урок</button></div><div class="join-code"><small>КОД УРОКА</small><b id="join-code-value"></b></div></div><div class="join-qr">QR-код появится здесь</div></div></section>`;initJoin();return}
+  if(section==='join'){teacherContent.innerHTML=`<section class="join-screen"><div class="join-layout"><div class="join-left"><div class="join-controls"><label for="join-lesson-select">Урок</label><select id="join-lesson-select">${db.lessons.map(lesson=>`<option value="${esc(lesson.code)}">${esc(lesson.title)} · ${esc(lesson.className)}</option>`).join('')}</select><button class="primary" id="join-create-lesson">＋ Создать урок</button></div><div class="join-code"><small>КОД УРОКА</small><b id="join-code-value"></b>${copyCodeButton('join-code-value')}</div></div><div class="join-qr">QR-код появится здесь</div></div></section>`;initJoin();return}
   if(overview){
     teacherContent.innerHTML=overviewMarkup
     renderStats()
@@ -425,7 +432,6 @@ function setTeacherTab(section,update=true,code=''){
     $('#student-link').hidden=cloudActive
     $('#student-link').onclick=()=>showView('student')
     $('#lesson-select').onchange=e=>{activeCode=e.target.value;render()}
-    $('#copy-code').onclick=async()=>{try{await navigator.clipboard.writeText(activeCode);notify('Код скопирован')}catch{notify(activeCode)}}
     if(db.lessons.length)render()
     else {$('#lesson-list').innerHTML=lessonList([]);questions([],true)}
     return
@@ -438,7 +444,7 @@ function setTeacherTab(section,update=true,code=''){
     page.innerHTML=`<div class="card-head"><h2>Уроки</h2><button class="primary" data-create aria-expanded="${!slot.inert}">＋ Создать урок</button></div><div class="lesson-list">${lessonList(db.lessons)}</div>`
     return
   }
-  if(lesson)page.innerHTML=`<button class="back" data-back>← Все уроки</button><div class="lesson-detail"><div><h1 class="lesson-detail-title">${esc(lesson.title)}</h1><p class="lesson-detail-class">Класс ${esc(lesson.className)} · ${esc(lesson.subject)}</p><div class="code"><span><small>КОД УРОКА</small><b>${esc(lesson.code)}</b></span></div></div><section class="detail-feedback"><p class="eyebrow">ОБРАТНАЯ СВЯЗЬ</p><h2>Как класс понял тему</h2><div class="chart-total"><b>${lesson.responses.length}</b> ответов</div>${feedback(lesson)}</section></div>`
+  if(lesson)page.innerHTML=`<button class="back" data-back>← Все уроки</button><div class="lesson-detail"><div><h1 class="lesson-detail-title">${esc(lesson.title)}</h1><p class="lesson-detail-class">Класс ${esc(lesson.className)} · ${esc(lesson.subject)}</p><div class="code"><span><small>КОД УРОКА</small><b id="detail-code">${esc(lesson.code)}</b></span>${copyCodeButton('detail-code')}</div></div><section class="detail-feedback"><p class="eyebrow">ОБРАТНАЯ СВЯЗЬ</p><h2>Как класс понял тему</h2><div class="chart-total"><b>${lesson.responses.length}</b> ответов</div>${feedback(lesson)}</section></div>`
   page.append(panel)
   questions(lesson?[lesson]:db.lessons)
 }
@@ -456,6 +462,21 @@ teacherContent.oninput=e=>{
 teacherContent.onclick=async e=>{
   const b=e.target.closest('button')
   if(!b)return
+  if(b.dataset.copyCode){
+    const code=document.getElementById(b.dataset.copyCode)
+    try{
+      await navigator.clipboard.writeText(code.textContent)
+      notify('Код скопирован')
+    }catch{
+      const range=document.createRange()
+      range.selectNodeContents(code)
+      const selection=window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      notify('Код выделен. Нажми Ctrl+C, чтобы скопировать.')
+    }
+    return
+  }
   if(b.dataset.lesson)return setTeacherTab('lessons',true,b.dataset.lesson)
   if(b.hasAttribute('data-create'))return $('#open-create').click()
   if(b.hasAttribute('data-all'))return setTeacherTab('questions')
@@ -544,7 +565,7 @@ function drawAnswers(){
       <div class="student-qa-head"><strong>${cloudActive||question.authorId===studentId?'Ваш вопрос':'Вопрос ученика'}</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div>
       <p class="student-qa-question">${questionHTML(question.text)}</p>
       <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
-      ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Убрать из моих ответов</button>`:''}
+      ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
     </article>`
   }).join(''):'<p class="empty">В списке нет вопросов и ответов.</p>'
   loadPhotos()
@@ -765,6 +786,7 @@ function initJoin(){
   pick.onchange=()=>{
     if(pick.value)activeCode=pick.value
     $('#join-code-value').textContent=pick.value||'—'
+    $('.join-code .copy-code').hidden=!pick.value
   }
   syncPicker(activeCode)
 }

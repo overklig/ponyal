@@ -50,6 +50,20 @@ body.student-session .sidebar{display:none}body.student-session .main{max-width:
   transition:opacity 220ms,transform 320ms,clip-path 350ms ease;
 }
 
+.active-card{gap:12px;align-items:stretch;padding:clamp(18px,2vw,30px)}
+.active-card .subject{align-self:flex-start;margin:4px 0 0}
+.active-card h3{font-size:clamp(22px,2vw,30px);line-height:1.2;margin:0;overflow-wrap:anywhere}
+.active-card #active-class{font-size:14px}
+.active-card .code{margin:4px 0 0;padding:clamp(14px,2vw,22px);background:var(--canvas)}
+.active-card #student-link{margin-top:auto;min-height:44px}
+.code{flex-wrap:wrap;gap:12px}
+.code small{font-size:11px;color:var(--muted);font-weight:650}
+.code b{font-size:clamp(24px,2.5vw,36px);line-height:1.12}
+button.copy-code{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--accent);font-size:13px;font-weight:650}
+.copy-code svg{flex:none}
+button.copy-code:hover{background:var(--soft);border-color:#d9cfdf}
+.join-code .copy-code{align-self:center}
+
 .student-hide-answer{margin:12px 0 0;color:var(--muted);text-align:left}
 .student-hide-answer:hover,.student-hide-answer:focus-visible{color:#9b3443;text-decoration:underline}
 
