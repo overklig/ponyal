@@ -47,4 +47,32 @@ with check (
       and q.student_id::text=(storage.foldername(objects.name))[2]
   )
 );
+drop policy if exists "student removes own question" on public.questions;
+
+create table if not exists public.hidden_student_answers (
+  question_id uuid not null references public.questions(id) on delete cascade,
+  student_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  primary key (student_id, question_id)
+);
+create index if not exists hidden_student_answers_question_idx
+on public.hidden_student_answers (question_id);
+alter table public.hidden_student_answers enable row level security;
+revoke all on public.hidden_student_answers from public, anon, authenticated;
+grant select, insert on public.hidden_student_answers to authenticated;
+
+drop policy if exists "students read own hidden answers" on public.hidden_student_answers;
+create policy "students read own hidden answers" on public.hidden_student_answers
+for select to authenticated using (student_id = (select auth.uid()));
+
+drop policy if exists "students hide own answered questions" on public.hidden_student_answers;
+create policy "students hide own answered questions" on public.hidden_student_answers
+for insert to authenticated with check (
+  student_id = (select auth.uid())
+  and exists (
+    select 1 from public.questions q
+    where q.id = question_id
+      and q.student_id = (select auth.uid())
+      and q.teacher_answer <> ''
+  )
+);
 commit;

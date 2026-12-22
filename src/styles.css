@@ -50,6 +50,9 @@ body.student-session .sidebar{display:none}body.student-session .main{max-width:
   transition:opacity 220ms,transform 320ms,clip-path 350ms ease;
 }
 
+.student-hide-answer{margin:12px 0 0;color:var(--muted);text-align:left}
+.student-hide-answer:hover,.student-hide-answer:focus-visible{color:#9b3443;text-decoration:underline}
+
 .reply-send[data-state="saving"]{opacity:.7;cursor:wait}
 .reply-send[data-state="saved"]{background:#edf5f0;color:#2a674a;cursor:default}
 .reply-status{display:block;color:#a33846;font-size:13px;margin-bottom:8px}
