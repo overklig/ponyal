@@ -27,7 +27,7 @@ const initial=(accountProfile?.display_name||(name==='student'?'Ученик':'�
 document.querySelectorAll('.avatar').forEach(el=>el.textContent=initial)
 const student=name==='student';document.body.classList.toggle('student-session',student);$('#teacher-view').hidden=student;$('#student-view').hidden=!student;document.querySelectorAll('.mode-button').forEach(b=>b.classList.toggle('active',b.dataset.view===name));$('.mode-switch').hidden=!!accountProfile
 $('.hint').hidden=cloudActive
-$('#student-answers-panel .muted').textContent=cloudActive?'Здесь видны только твои вопросы.':'В демо можно убрать ответ из своего списка. У учителя он останется.'
+$('#student-answers-hint').hidden=!cloudActive
 if(student){
 showStudentPanel('respond')
 resetFeedbackSlider()
