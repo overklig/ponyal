@@ -349,23 +349,48 @@ function feedback(lesson,mini=false){
 function lessonList(items){
   return items.map(l=>`<button type="button" class="lesson-item lesson-open" data-lesson="${esc(l.code)}"><span><b>${esc(l.title)}</b><small>${esc(l.subject)} · ${esc(l.className)} · ${esc(l.created)}</small></span>${tab==='lessons'?`<span class="mini-wrap">${feedback(l,true)}</span>`:''}<strong>${l.responses.length} отв.</strong></button>`).join('')||'<p>Пока нет уроков</p>'
 }
-const questionSortOptions={
-  'question-new':'По вопросу · сначала новые',
-  'question-old':'По вопросу · сначала старые',
-  'answer-new':'По ответу · сначала новые',
-  'answer-old':'По ответу · сначала старые'
+const questionControls={
+  field:{label:'Сортировать',options:{question:'По вопросу',answer:'По ответу'}},
+  order:{label:'Порядок',options:{new:'Сначала новые',old:'Сначала старые'}},
+  status:{label:'Статус',options:{all:'Все вопросы',answered:'Отвеченные',unanswered:'Неотвеченные'}}
 }
-const questionSort={teacher:'question-new',student:'question-new'}
-for(const role of Object.keys(questionSort)){
-  const saved=localStorage.getItem('ponyal-sort-'+role)
-  if(Object.hasOwn(questionSortOptions,saved))questionSort[role]=saved
+const questionPreferences={teacher:readQuestionPreferences('teacher'),student:readQuestionPreferences('student')}
+
+function readQuestionPreferences(role){
+  const defaults={field:'question',order:'new',status:'all'}
+  try{
+    const saved=localStorage.getItem('ponyal-sort-'+role)
+    if(!saved)return defaults
+    let values
+    if(/^(question|answer)-(new|old)$/.test(saved)){
+      const [field,order]=saved.split('-')
+      values={field,order}
+    }else values=JSON.parse(saved)
+    for(const key of Object.keys(defaults)){
+      if(Object.hasOwn(questionControls[key].options,values?.[key]))defaults[key]=values[key]
+    }
+  }catch{}
+  return defaults
 }
 
-function questionSortSelect(role){
-  return `<label class="question-sort">Сортировка
-    <select data-question-sort="${role}">
-      ${Object.entries(questionSortOptions).map(([value,label])=>`<option value="${value}" ${questionSort[role]===value?'selected':''}>${label}</option>`).join('')}
-    </select></label>`
+function questionFilters(role){
+  return `<div class="question-filters" data-question-filters="${role}">
+    ${Object.entries(questionControls).map(([key,{label,options}])=>`<label class="question-sort">${label}
+      <select data-question-control="${key}">
+        ${Object.entries(options).map(([value,text])=>`<option value="${value}" ${questionPreferences[role][key]===value?'selected':''}>${text}</option>`).join('')}
+      </select></label>`).join('')}
+  </div>`
+}
+
+function matchesQuestionStatus(question,status){
+  if(status==='all')return true
+  return Boolean(question.answer)===(status==='answered')
+}
+
+function emptyQuestionMessage(status){
+  if(status==='answered')return 'Пока нет вопросов с ответом.'
+  if(status==='unanswered')return 'Нет вопросов без ответа.'
+  return 'Пока нет вопросов.'
 }
 
 function timeValue(value){
@@ -373,9 +398,9 @@ function timeValue(value){
   return Number.isFinite(stamp)?stamp:null
 }
 
-function compareQuestionTime(a,b,mode){
-  const field=mode.startsWith('answer-')?'answeredAt':'created'
-  const direction=mode.endsWith('-old')?1:-1
+function compareQuestionTime(a,b,preferences){
+  const field=preferences.field==='answer'?'answeredAt':'created'
+  const direction=preferences.order==='old'?1:-1
   if(field==='answeredAt'&&Boolean(a.answer)!==Boolean(b.answer))return a.answer?-1:1
   const first=timeValue(a[field]),second=timeValue(b[field])
   if(first!==second){
@@ -394,19 +419,22 @@ function questionDates(q){
 }
 
 function questions(items,brief=false){
+  const preferences=questionPreferences.teacher
   const list=items.flatMap(l=>l.questions.map(q=>({q,l})))
-    .sort((a,b)=>compareQuestionTime(a.q,b.q,questionSort.teacher))
-  const sortPanel=$('#questions .refresh-actions')
-  if(!sortPanel.querySelector('[data-question-sort]'))sortPanel.insertAdjacentHTML('afterbegin',questionSortSelect('teacher'))
-  $('#question-count').textContent=list.length
-  $('#empty-question').hidden=!!list.length
-  $('#question-list').innerHTML=(brief?list.slice(0,5):list).map(({q,l})=>`
-    <article class="question" data-q="${esc(q.id)}">
+    .sort((a,b)=>compareQuestionTime(a.q,b.q,preferences))
+  const matching=list.filter(({q})=>matchesQuestionStatus(q,preferences.status))
+  const filters=$('#questions .question-filters')
+  if(!filters)$('#question-list').insertAdjacentHTML('beforebegin',questionFilters('teacher'))
+  $('#question-count').textContent=matching.length
+  $('#empty-question').textContent=emptyQuestionMessage(preferences.status)
+  $('#empty-question').hidden=!!matching.length
+  $('#question-list').innerHTML=(brief?matching.slice(0,5):list).map(({q,l})=>`
+    <article class="question" data-q="${esc(q.id)}" ${matchesQuestionStatus(q,preferences.status)?'':'hidden'}>
       <div class="question-copy"><p>${questionHTML(q.text)}</p><small>${esc(l.title)} · ${esc(l.className)}</small><small class="question-dates">${questionDates(q)}</small>
       ${brief?'':replyEditor(q)}</div>
 
       <button class="question-delete" type="button" aria-label="Удалить вопрос"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
-    </article>`).join('')+(brief&&list.length?'<button class="back" data-all>Все вопросы и ответы →</button>':'')
+    </article>`).join('')+(brief&&matching.length?'<button class="back" data-all>Все вопросы и ответы →</button>':'')
   loadPhotos()
 }
 function reorderTeacherQuestions(){
@@ -414,17 +442,26 @@ function reorderTeacherQuestions(){
   if(!list||tab==='overview')return
   const byId=new Map(db.lessons.flatMap(lesson=>lesson.questions.map(q=>[q.id,q])))
   const rows=Array.from(list.children).filter(row=>byId.has(row.dataset.q))
-  rows.sort((a,b)=>compareQuestionTime(byId.get(a.dataset.q),byId.get(b.dataset.q),questionSort.teacher))
+  const preferences=questionPreferences.teacher
+  rows.sort((a,b)=>compareQuestionTime(byId.get(a.dataset.q),byId.get(b.dataset.q),preferences))
+  let visible=0
   rows.forEach((row,index)=>{
     if(list.children[index]!==row)list.insertBefore(row,list.children[index])
+    row.hidden=!matchesQuestionStatus(byId.get(row.dataset.q),preferences.status)
+    if(!row.hidden)visible++
   })
+  $('#question-count').textContent=visible
+  $('#empty-question').textContent=emptyQuestionMessage(preferences.status)
+  $('#empty-question').hidden=visible>0
 }
 
 document.addEventListener('change',event=>{
-  const role=event.target.dataset.questionSort
-  if(!role)return
-  questionSort[role]=event.target.value
-  try{localStorage.setItem('ponyal-sort-'+role,event.target.value)}catch{}
+  const key=event.target.dataset.questionControl
+  if(!key)return
+  const role=event.target.closest('[data-question-filters]').dataset.questionFilters
+  const preferences=questionPreferences[role]
+  preferences[key]=event.target.value
+  try{localStorage.setItem('ponyal-sort-'+role,JSON.stringify(preferences))}catch{}
   if(role==='student')drawAnswers()
   else if(tab==='overview')questions(db.lessons,true)
   else reorderTeacherQuestions()
@@ -625,7 +662,7 @@ const demoHiddenKey='ponyal-hidden-answers-'+studentId
 const hiddenDuringSession=new Set()
 const hidingAnswers=new Set()
 const studentAnswersList=$('#student-answers-list')
-studentAnswersList.insertAdjacentHTML('beforebegin',questionSortSelect('student'))
+studentAnswersList.insertAdjacentHTML('beforebegin',questionFilters('student'))
 
 function demoHiddenAnswers(){
   try{
@@ -636,11 +673,13 @@ function demoHiddenAnswers(){
 
 function drawAnswers(){
   const demoHidden=cloudActive?null:demoHiddenAnswers()
+  const preferences=questionPreferences.student
   const entries=db.lessons.flatMap(lesson=>lesson.questions.map(question=>({lesson,question})))
     .filter(({question})=>!question.hiddenForStudent&&!(cloudActive
       ?hiddenDuringSession.has(accountProfile.id+'/'+question.id)
       :demoHidden.has(question.id)))
-    .sort((a,b)=>compareQuestionTime(a.question,b.question,questionSort.student))
+    .filter(({question})=>matchesQuestionStatus(question,preferences.status))
+    .sort((a,b)=>compareQuestionTime(a.question,b.question,preferences))
   studentAnswersList.innerHTML=entries.length?entries.map(({lesson,question})=>{
     const key=cloudActive?accountProfile.id+'/'+question.id:question.id
     return `<article class="student-qa">
@@ -650,7 +689,7 @@ function drawAnswers(){
       <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
       ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
     </article>`
-  }).join(''):'<p class="empty">В списке нет вопросов и ответов.</p>'
+  }).join(''):`<p class="empty">${emptyQuestionMessage(preferences.status)}</p>`
   loadPhotos()
 }
 
