@@ -49,6 +49,11 @@ body.student-session .sidebar{display:none}body.student-session .main{max-width:
   opacity:0;transform:translateY(-12px);clip-path:inset(-40px -40px 60% -40px);
   transition:opacity 220ms,transform 320ms,clip-path 350ms ease;
 }
+
+.reply-send[data-state="saving"]{opacity:.7;cursor:wait}
+.reply-send[data-state="saved"]{background:#edf5f0;color:#2a674a;cursor:default}
+.reply-status{display:block;color:#a33846;font-size:13px;margin-bottom:8px}
+.reply-status:empty{display:none}
 .join-left.creating-lesson .join-inline-create {
   opacity:1;transform:translateY(0);clip-path:inset(-40px);
   transition:opacity 310ms ease 90ms,transform 460ms ease 90ms,clip-path var(--travel);

@@ -116,14 +116,32 @@ function clearPhoto(){
 $('#remove-photo').onclick=clearPhoto
 $('#attach-photo').onclick=()=>fileInput.click()
 async function compressPhoto(file){
-    if(file.size>12000000)throw Error('Выбери фото до 12 МБ')
-    const bitmap=await createImageBitmap(file)
-    const canvas=document.createElement('canvas'),scale=Math.min(1,1200/Math.max(bitmap.width,bitmap.height))
-    canvas.width=Math.round(bitmap.width*scale)
-    canvas.height=Math.round(bitmap.height*scale)
-    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height)
-    bitmap.close()
+  if(file.size>12000000)throw Error('Выбери фото до 12 МБ')
+  const bitmap=await createImageBitmap(file)
+  const canvas=document.createElement('canvas')
+  const context=canvas.getContext('2d',{willReadFrequently:true})
+  function draw(maxSize){
+    const scale=Math.min(1,maxSize/Math.max(bitmap.width,bitmap.height))
+    canvas.width=Math.max(1,Math.round(bitmap.width*scale))
+    canvas.height=Math.max(1,Math.round(bitmap.height*scale))
+    context.drawImage(bitmap,0,0,canvas.width,canvas.height)
+  }
+  try{
+    draw(1200)
+    const pixels=context.getImageData(0,0,canvas.width,canvas.height).data
+    for(let alpha=3;alpha<pixels.length;alpha+=4){
+      if(pixels[alpha]===255)continue
+      const png=canvas.toDataURL('image/png')
+      // Base64 uses four characters for every three bytes.
+      if(png.length<4000000)return png
+      draw(800)
+      return canvas.toDataURL('image/png')
+    }
     return canvas.toDataURL('image/jpeg',.78)
+  }finally{bitmap.close()}
+}
+function attachmentExtension(blob){
+  return blob.type==='image/png'?'.png':'.jpg'
 }
 fileInput.onchange=async()=>{
   const file=fileInput.files[0]
@@ -159,8 +177,8 @@ function questionHTML(value){
     try{
       const {body,path}=JSON.parse(value)
       if(typeof body==='string'&&typeof path==='string'){
-        const pic=!cloudActive&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" src="${path}">`:
-          /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.jpg$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" data-photo="${path}">`:''
+        const pic=!cloudActive&&/^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" src="${path}">`:
+          /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(?:jpg|png)$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" data-photo="${path}">`:''
         return formatted(body)+pic
       }
     }catch{}
@@ -180,8 +198,8 @@ async function composeQuestion(lesson){
   if(!photo)return body
   let path=photo
   if(cloudActive){
-    path=lesson.dbId+'/'+accountProfile.id+'/'+crypto.randomUUID()+'.jpg'
     const blob=await (await fetch(photo)).blob()
+    path=lesson.dbId+'/'+accountProfile.id+'/'+crypto.randomUUID()+attachmentExtension(blob)
     const result=await supabaseClient.storage.from('question-photos').upload(path,blob)
     if(result.error)throw Error('Фото не загрузилось. Можно убрать его и отправить текст.')
   }
@@ -250,15 +268,25 @@ function replyEditor(q){
     <textarea class="teacher-reply" aria-label="Ответ учителя" maxlength="2000" rows="2" placeholder="Ответ учителя…">${esc(body)}</textarea>
     <p class="reply-preview">${formatted(body)}</p>
     <div class="reply-picture">${replyPhoto(path)}</div>
-    <button type="button" class="secondary reply-send">Сохранить ответ</button>
+    <button type="button" class="secondary reply-send" ${q.answer&&!drafts.has(q.id)?'data-state="saved" disabled':''}>${q.answer&&!drafts.has(q.id)?'✓ Сохранено':'Сохранить ответ'}</button>
+    <span class="reply-status" role="status"></span>
   </div>`
 }
 function replyPhoto(path){
   if(!path)return ''
-  const pic=path.startsWith('data:image/jpeg;base64,')?`<img class="question-photo" alt="Фото к ответу" src="${esc(path)}">`:questionHTML(JSON.stringify({ponyal:1,body:'',path}))
+  const pic=/^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Фото к ответу" src="${esc(path)}">`:questionHTML(JSON.stringify({ponyal:1,body:'',path}))
   return pic+'<button type="button" class="back" data-detach>Убрать фото</button>'
 }
+function replyState(row,state,message=''){
+  const button=row.querySelector('.reply-send')
+  button.dataset.state=state
+  button.disabled=state==='saving'||state==='saved'
+  const labels={saving:'Сохраняем…',saved:'✓ Сохранено',error:'Повторить сохранение'}
+  button.textContent=labels[state]||'Сохранить ответ'
+  row.querySelector('.reply-status').textContent=message
+}
 function updateDraft(row,path){
+  replyState(row,'idle')
   const id=row.dataset.q
   const original=db.lessons.flatMap(l=>l.questions).find(q=>q.id===id)
   const body=row.querySelector('textarea').value
@@ -440,18 +468,20 @@ teacherContent.onclick=async e=>{
   if(!b.matches('.reply-send,.question-delete'))return
   reloadDemoData()
   const id=row.dataset.q,l=db.lessons.find(l=>l.questions.some(q=>q.id===id)),q=l?.questions.find(q=>q.id===id)
-  if(!q)return notify('Вопрос уже удалён')
-  const remove=b.matches('.question-delete'),body=row.querySelector('textarea')?.value.trim()
+  const remove=b.matches('.question-delete')
+  if(!q)return remove?notify('Вопрос уже удалён'):replyState(row,'error','Вопрос уже удалён')
+  const body=row.querySelector('textarea')?.value.trim()
   const previous=unpack(q.answer).path
   let path=remove?'':drafts.get(id)?.path??previous
-  if(!remove&&!body&&!path)return notify('Напиши ответ или добавь фото')
+  if(!remove&&!body&&!path)return replyState(row,'idle','Напиши ответ или добавь фото')
+  if(!remove)replyState(row,'saving')
   row.inert=true
   const prefix=l.dbId+'/'+q.authorId+'/'
   let uploaded=''
   try{
     if(cloudActive&&path.startsWith('data:')){
       const blob=await (await fetch(path)).blob()
-      path=prefix+crypto.randomUUID()+'.jpg'
+      path=prefix+crypto.randomUUID()+attachmentExtension(blob)
       const upload=await supabaseClient.storage.from('question-photos').upload(path,blob)
       if(upload.error)throw upload.error
       uploaded=path
@@ -475,9 +505,17 @@ teacherContent.onclick=async e=>{
     else q.answer=answer
     save()
     drafts.delete(id)
-    if(remove)setTeacherTab(tab,false,detail)
-    notify(remove?'Вопрос удалён':'Ответ сохранён')
-  }catch(error){reloadDemoData();notify('Не удалось сохранить изменения. '+error.message)}
+    if(remove){
+      setTeacherTab(tab,false,detail)
+      notify('Вопрос удалён')
+    }else{
+      replyState(row,'saved')
+    }
+  }catch(error){
+    reloadDemoData()
+    if(remove)notify('Не удалось удалить вопрос. '+error.message)
+    else replyState(row,'error','Не удалось сохранить ответ. '+error.message)
+  }
   finally{row.inert=false}
 }
 
@@ -487,7 +525,6 @@ function drawAnswers(){const entries=db.lessons.flatMap(lesson=>lesson.questions
 const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#auth-form');let authMode='login',supabaseClient=null,accountProfile=null;const backendConfig=window.PONYAL_BACKEND_CONFIG||{};if(backendConfig.url&&backendConfig.publishableKey&&window.supabase?.createClient){supabaseClient=window.supabase.createClient(backendConfig.url,backendConfig.publishableKey)}backendConfig.teacherEmail=localStorage.getItem('ponyal-teacher')||backendConfig.teacherEmail;function setAuthMode(mode){authMode=mode;const signup=mode==='signup';document.querySelectorAll('[data-auth-mode]').forEach(button=>button.classList.toggle('active',button.dataset.authMode===mode));$('#auth-title').textContent=signup?'Создать аккаунт ученика':'Войти в ПОНЯЛ?';$('#auth-name').hidden=!signup;$('#auth-name-label').hidden=!signup;$('#auth-name').required=signup;$('#auth-password').autocomplete=signup?'new-password':'current-password';$('#auth-submit').textContent=signup?'Создать аккаунт':'Войти';$('#auth-error').textContent=''}document.querySelectorAll('[data-auth-mode]').forEach(button=>button.addEventListener('click',()=>setAuthMode(button.dataset.authMode)));authButton.addEventListener('click',async()=>{if(accountProfile&&supabaseClient){await supabaseClient.auth.signOut();closeProfile();inlineForm.reset();profile.replaceChildren();accountProfile=null;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';pendingCloudSubmission=null;cloudActive=false;db={lessons:[]};activeCode='';authButton.textContent='Войти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;notify('Вы вышли из аккаунта');return}authModal.hidden=false;if(!supabaseClient)$('#auth-error').textContent='Вход включится после подключения проекта Supabase. Сейчас демо открыто без аккаунта.'});$('#auth-close').addEventListener('click',()=>authModal.hidden=true);authModal.addEventListener('click',event=>{if(event.target===authModal)authModal.hidden=true});async function applyAccount(user){if(!supabaseClient||!user)return;const result=await supabaseClient.from('profiles').select('id,display_name,role').eq('id',user.id).single();if(result.error)throw result.error;accountProfile=result.data;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';activeCode='';await loadCloudData(accountProfile);
   if(accountProfile.role==='teacher'&&user.email)localStorage.setItem('ponyal-teacher',user.email)
   const name=accountProfile.display_name||'Учитель'
-  $('.teacher b').textContent=name
   $('#overview h1').textContent='Добрый день, '+name
   if(accountProfile.role==='teacher'){setTeacherTab('overview',false)}
 authButton.textContent=(accountProfile.display_name||user.email)+' · Выйти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);showView(accountProfile.role==='teacher'?'teacher':'student');authModal.hidden=true;authForm.reset();route();notify('Вход выполнен')}authForm.addEventListener('submit',async event=>{event.preventDefault();$('#auth-error').textContent='';if(!supabaseClient){$('#auth-error').textContent='Сначала подключите Supabase в src/backend-config.js. Откройте supabase/README.md.';return}const email=$('#auth-email').value.trim(),password=$('#auth-password').value;if($('#auth-submit').disabled)return;$('#auth-submit').disabled=true;try{if(authMode==='signup'){const result=await supabaseClient.auth.signUp({email,password,options:{data:{display_name:$('#auth-name').value.trim()}}});if(result.error)throw result.error;if(!result.data.session){$('#auth-error').textContent='Проверь почту и подтверди аккаунт, затем войди.';return}await applyAccount(result.data.user)}else{const result=await supabaseClient.auth.signInWithPassword({email,password});if(result.error)throw result.error;await applyAccount(result.data.user)}}catch(error){$('#auth-error').textContent=/rate limit/i.test(error.message)?'Лимит писем исчерпан. Попробуй позже или войди в демо.':error.message||'Не удалось войти.'}finally{$('#auth-submit').disabled=false}});if(supabaseClient){document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;$('#auth-note').textContent='Войди в аккаунт, чтобы открыть сохранённые уроки и ответы.';supabaseClient.auth.getSession().then(({data})=>{if(data.session)applyAccount(data.session.user).catch(error=>{$('#auth-error').textContent=error.message})})}
@@ -551,7 +588,6 @@ authDemoButton.addEventListener('click',()=>{
     lesson.questions=(lesson.questions||[]).map(question=>typeof question==='string'?{id:'q'+Math.random().toString(36).slice(2,10),text:question,authorId:null,answer:''}:question)
   });
   accountProfile=null;cloudActive=false;drafts.clear();clearPhoto();field.value='';field.oninput()
-  $('.teacher b').textContent='Анна'
   $('#overview h1').textContent='Добрый день, Анна ✦'
   activeCode=db.lessons[0]?.code||'';
   authModal.hidden=true;

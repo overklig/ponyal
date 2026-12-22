@@ -1,6 +1,6 @@
 # Supabase setup for ПОНЯЛ?
 
-For a new installation, run schema.sql once, then questions.sql. For an existing installation with the classroom schema, run only questions.sql. This grants teachers deletion rights for their lessons and creates a private JPEG bucket for question attachments.
+For a new installation, run schema.sql once, then questions.sql. For an existing installation with the classroom schema, run only questions.sql. This grants teachers deletion rights for their lessons and creates a private JPEG and PNG bucket for question attachments.
 
 The app supports two modes:
 

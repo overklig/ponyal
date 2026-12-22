@@ -8,8 +8,8 @@ revoke update, insert on public.questions from authenticated;
 grant update (teacher_answer), insert (lesson_id,student_id,body) on public.questions to authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
-values ('question-photos','question-photos',false,3000000,array['image/jpeg'])
-on conflict(id) do nothing;
+values ('question-photos','question-photos',false,3000000,array['image/jpeg','image/png'])
+on conflict(id) do update set allowed_mime_types=excluded.allowed_mime_types;
 
 drop policy if exists "ponyal photo upload" on storage.objects;
 create policy "ponyal photo upload" on storage.objects for insert to authenticated
