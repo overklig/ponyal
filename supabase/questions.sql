@@ -94,4 +94,11 @@ drop trigger if exists ponyal_teacher_answer_time on public.questions;
 create trigger ponyal_teacher_answer_time
 before update of teacher_answer on public.questions
 for each row execute function public.set_teacher_answer_time();
+
+grant update (display_name) on public.profiles to authenticated;
+drop policy if exists "profile updates own name" on public.profiles;
+create policy "profile updates own name" on public.profiles
+for update to authenticated
+using (id = (select auth.uid()))
+with check (id = (select auth.uid()) and char_length(trim(display_name)) between 1 and 60);
 commit;
