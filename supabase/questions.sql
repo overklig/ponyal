@@ -80,14 +80,14 @@ returns trigger
 language plpgsql
 security invoker
 set search_path = ''
-as $
+as $$
 begin
   if new.teacher_answer is distinct from old.teacher_answer or old.answered_at is null then
     new.answered_at := case when new.teacher_answer = '' then null else pg_catalog.clock_timestamp() end;
   end if;
   return new;
 end;
-$;
+$$;
 
 revoke execute on function public.set_teacher_answer_time() from public, anon, authenticated;
 drop trigger if exists ponyal_teacher_answer_time on public.questions;
@@ -112,17 +112,17 @@ language sql
 stable
 security definer
 set search_path = ''
-as $
+as $$
   select l.join_code, l.title, l.subject, l.class_name
   from public.lessons l
   join public.profiles p on p.id = l.owner_id
-  where input_code ~ '^[A-Z]{3}[0-9]{3}
+  where input_code ~ '^[A-Z]{3}[0-9]{3}$'
     and l.join_code = input_code
     and l.is_open
     and p.role = 'teacher'
     and p.can_switch_roles
   limit 1;
-$;
+$$;
 
 revoke execute on function public.lookup_demo_lesson(text) from public, anon, authenticated;
 

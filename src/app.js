@@ -122,7 +122,7 @@ $('#feedback-form').addEventListener('submit',async e=>{
         pending.responseSaved=true
       }
       if(question&&!pending.questionSaved){
-        const inserted=await supabaseClient.from('questions').insert({lesson_id:lesson.dbId,student_id:accountProfile.id,body:question});
+        const inserted=await supabaseClient.from('questions').insert({lesson_id:lesson.dbId,student_id:accountProfile.id,body:question,understanding:level});
         if(inserted.error)throw inserted.error;
         pending.questionSaved=true
       }
@@ -191,16 +191,19 @@ $('#qr-file').addEventListener('change',async event=>{
   finally{input.value='';button.disabled=false}
 })
 
-const field=$('#student-question'),fileInput=$('#photo-file'),preview=$('#photo-preview')
-let photo='',processing=false
+const field=$('#student-question')
+const studentAttachments=$('#student-attachments')
+let selectedFiles=[],processing=false
+
 function clearPhoto(){
-  photo=''
-  fileInput.value=''
-  preview.hidden=true
-  preview.querySelector('img').removeAttribute('src')
+  selectedFiles=[]
+  studentAttachments.replaceChildren()
+  $('#photo-file').value=''
+  $('#document-file').value=''
 }
-$('#remove-photo').onclick=clearPhoto
-$('#attach-photo').onclick=()=>fileInput.click()
+$('#attach-photo').onclick=()=>$('#photo-file').click()
+$('#attach-document').onclick=()=>$('#document-file').click()
+
 async function compressPhoto(file){
   if(file.size>12000000)throw Error('Выбери фото до 12 МБ')
   const bitmap=await createImageBitmap(file)
@@ -226,20 +229,46 @@ async function compressPhoto(file){
     return canvas.toDataURL('image/jpeg',.78)
   }finally{bitmap.close()}
 }
-function attachmentExtension(blob){
-  return blob.type==='image/png'?'.png':'.jpg'
+const documentFormats={
+  pdf:'application/pdf',txt:'text/plain',csv:'text/csv',
+  docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 }
-fileInput.onchange=async()=>{
-  const file=fileInput.files[0]
-  if(!file)return
-  processing=true
-  try{
-
-    photo=await compressPhoto(file)
-    preview.querySelector('img').src=photo
-    preview.hidden=false
-  }catch(error){clearPhoto();notify(error.message||'Не удалось открыть фото')}
-  finally{processing=false}
+async function addAttachments(existing,files,photos){
+  const items=[...existing]
+  if(items.length+files.length>8)throw Error('Можно прикрепить до 8 файлов и фото.')
+  for(const file of files){
+    const name=file.name.slice(0,100)
+    if(photos){
+      const preview=await compressPhoto(file)
+      const blob=await (await fetch(preview)).blob()
+      items.push({name,preview,blob,kind:'photo',extension:blob.type==='image/png'?'png':'jpg'})
+    }else{
+      const extension=file.name.split('.').pop().toLowerCase()
+      if(!Object.hasOwn(documentFormats,extension))throw Error('Поддерживаются PDF, TXT, CSV, DOCX, XLSX и PPTX.')
+      if(file.size>10000000)throw Error('Размер файла должен быть не больше 10 МБ.')
+      items.push({name,kind:'file',extension,blob:new Blob([file],{type:documentFormats[extension]})})
+    }
+  }
+  return items
+}
+for(const input of [$('#photo-file'),$('#document-file')]){
+  input.onchange=async()=>{
+    if(processing||answerSubmitting){input.value='';return}
+    processing=true
+    try{
+      selectedFiles=await addAttachments(selectedFiles,[...input.files],input.id==='photo-file')
+      studentAttachments.innerHTML=attachmentItems(selectedFiles,true)
+    }catch(error){notify(error.message||'Не удалось открыть вложение')}
+    finally{processing=false;input.value=''}
+  }
+}
+studentAttachments.onclick=event=>{
+  const button=event.target.closest('[data-remove-attachment]')
+  if(!button||processing||answerSubmitting)return
+  selectedFiles.splice(Number(button.dataset.removeAttachment),1)
+  studentAttachments.innerHTML=attachmentItems(selectedFiles,true)
 }
 document.querySelectorAll('[data-format]').forEach(b=>b.onclick=()=>formatSelection(field,b.dataset.format))
 function formatSelection(field,mark){
@@ -258,39 +287,92 @@ field.oninput=()=>{
   $('#format-preview').innerHTML=formatted(field.value)
   $('#format-preview').hidden=!/\*\*|_|~~/.test(field.value)
 }
-function questionHTML(value){
-  if(value.startsWith('{"ponyal":1,')){
+function unpack(value=''){
+  if(value.startsWith('{')){
     try{
-      const {body,path}=JSON.parse(value)
-      if(typeof body==='string'&&typeof path==='string'){
-        const pic=!cloudActive&&/^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" src="${path}">`:
-          /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(?:jpg|png)$/.test(path)?`<img class="question-photo" alt="Прикреплённое фото" data-photo="${path}">`:''
-        return formatted(body)+pic
+      const parsed=JSON.parse(value)
+      if(typeof parsed.body==='string'){
+        if(parsed.ponyal===1&&typeof parsed.path==='string')
+          return {body:parsed.body,files:[{path:parsed.path,kind:'photo',name:'Фото',legacy:true}]}
+        if(parsed.ponyal===2&&Array.isArray(parsed.files))
+          return {body:parsed.body,files:parsed.files.slice(0,8).filter(item=>item&&typeof item.path==='string')}
       }
     }catch{}
   }
-  return formatted(value)
+  return {body:value,files:[]}
+}
+function attachmentItems(files,editable=false){
+  return files.map((item,index)=>{
+    const name=esc(String(item.name||'Вложение').slice(0,100))
+    const legacy=item.legacy&&/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png)$/.test(item.path)
+    const current=/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png|pdf|txt|csv|docx|xlsx|pptx)$/.test(item.path)
+    const attrs=legacy||current?` data-attachment="${item.path}" data-bucket="${legacy?'question-photos':'classroom-files'}"`:''
+    const canPreview=item.kind==='photo'&&(item.preview||/\.(jpg|png)$/.test(item.path))
+    let content=name
+    if(canPreview&&(attrs||item.preview)){
+      content=`<img class="question-photo" alt="${name}" role="button" tabindex="0" ${attrs} ${item.preview?`src="${esc(item.preview)}"`:''}>`
+    }else if(attrs){
+      content=`<a${attrs} class="file-download" aria-disabled="true">${name}</a>`
+    }
+    return `<span class="message-attachment">${content}${editable?`<button class="back" type="button" data-remove-attachment="${index}">Убрать</button>`:''}</span>`
+  }).join('')
+}
+function questionHTML(value,showFiles=true){
+  const {body,files}=unpack(value)
+  return formatted(body)+(files.length?(showFiles?`<span class="message-attachments">${attachmentItems(files)}</span>`:`<small class="attachment-count">Вложений · ${files.length}</small>`):'')
 }
 function loadPhotos(){
-  if(!cloudActive)return
-  document.querySelectorAll('img[data-photo]:not([src])').forEach(async img=>{
-    const {data}=await supabaseClient.storage.from('question-photos').createSignedUrl(img.dataset.photo,600)
-    if(data)img.src=data.signedUrl
-    else img.alt='Фото недоступно'
+  document.querySelectorAll('[data-attachment]:not([data-link-loading])').forEach(async element=>{
+    if(element.matches('img[src],a[href]'))return
+    element.dataset.linkLoading=''
+    const isPhoto=element.matches('img')
+    const {data}=await supabaseClient.storage.from(element.dataset.bucket).createSignedUrl(element.dataset.attachment,600,isPhoto?undefined:{download:element.textContent})
+    delete element.dataset.linkLoading
+    if(data){
+      if(isPhoto)element.src=data.signedUrl
+      else{element.href=data.signedUrl;element.removeAttribute('aria-disabled')}
+    }else if(isPhoto)element.alt='Фото недоступно'
+    else element.title='Файл недоступен'
   })
 }
-async function composeQuestion(lesson){
-  const body=field.value.trim()
-  if(!photo)return body
-  let path=photo
-  if(cloudActive){
-    const blob=await (await fetch(photo)).blob()
-    path=lesson.dbId+'/'+accountProfile.id+'/'+crypto.randomUUID()+attachmentExtension(blob)
-    const result=await supabaseClient.storage.from('question-photos').upload(path,blob)
-    if(result.error)throw Error('Фото не загрузилось. Можно убрать его и отправить текст.')
+async function packMessage(body,files,lessonId,studentId){
+  if(!files.length)return body
+  const prefix=[lessonId,studentId,accountProfile.id].join('/')+'/'
+  const stored=[]
+  for(const item of files){
+    if(!item.path&&(!item.remote||!item.remote.startsWith(prefix))){
+      const path=prefix+crypto.randomUUID()+'.'+item.extension
+      const {error}=await supabaseClient.storage.from('classroom-files').upload(path,item.blob)
+      if(error)throw Error('Не удалось загрузить вложение «'+item.name+'».')
+      item.remote=path
+    }
+    stored.push({name:item.name,kind:item.kind,path:item.path||item.remote,...(item.legacy?{legacy:true}:{})})
   }
-  return JSON.stringify({ponyal:1,body,path})
+  return JSON.stringify({ponyal:2,body,files:stored})
 }
+async function composeQuestion(lesson){
+  return packMessage(field.value.trim(),selectedFiles,lesson.dbId,accountProfile.id)
+}
+const photoDialog=$('#attachment-dialog')
+function openAttachmentPhoto(element){
+  if(!element.getAttribute('src'))return
+  const image=$('#attachment-full')
+  image.src=element.src
+  image.alt=element.alt
+  photoDialog.showModal()
+}
+document.addEventListener('click',event=>{
+  if(event.target.matches('.question-photo[role=button]'))openAttachmentPhoto(event.target)
+})
+document.addEventListener('keydown',event=>{
+  if(['Enter',' '].includes(event.key)&&event.target.matches('.question-photo[role=button]')){
+    event.preventDefault()
+    openAttachmentPhoto(event.target)
+  }
+})
+$('#close-attachment').onclick=()=>photoDialog.close()
+photoDialog.addEventListener('click',event=>{if(event.target===photoDialog)photoDialog.close()})
+photoDialog.addEventListener('close',()=>$('#attachment-full').removeAttribute('src'))
 
 const slider=$('#understanding-slider'),face=$('#mood-face'),body=face.querySelector('.face-body'),eyes=face.querySelector('.face-eyes'),mouth=face.querySelector('.face-mouth');const shell=document.createElement('div');shell.className='range-shell';slider.parentNode.insertBefore(shell,slider);shell.appendChild(slider);const knob=document.createElement('span');knob.className='range-knob';knob.setAttribute('aria-hidden','true');shell.appendChild(knob);const moodNames=['Не понял совсем','Почти не понял','Понял частично','Почти всё понял','Всё понял'];const levels=['help','help','almost','almost','understood'];const colors=['#e47d79','#e9a05d','#e6bd5d','#a8c875','#67b887'];const darks=['#923f48','#9b542e','#86672d','#536e37','#285a40'];let knobAnimation=null;function mixColor(a,b,t){const x=a.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16)),y=b.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16));return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join('')}function paintFace(value,commit=false){const p=Math.max(0,Math.min(100,value)),at=p/25,lo=Math.min(3,Math.floor(at)),t=at-lo,stop=Math.min(4,Math.round(at)),fill=mixColor(colors[lo],colors[Math.min(4,lo+1)],t),dark=mixColor(darks[lo],darks[Math.min(4,lo+1)],t);body.style.fill=fill;body.style.stroke=dark;eyes.style.fill=dark;mouth.style.stroke=dark;const d=`M35 62 Q50 ${(38+p*.48).toFixed(1)} 65 62`;mouth.setAttribute('d',d);mouth.style.d=`path('${d}')`;face.dataset.level=String(stop+1);const moodLabel=$('#mood-label');if(moodLabel)moodLabel.textContent=moodNames[stop];if(commit){selectedLevel=levels[stop];const sendButton=$('#send-answer');if(sendButton&&!answerSubmitting)sendButton.disabled=false}}
 function resetFeedbackSlider(){
@@ -340,36 +422,22 @@ function copyCodeButton(target){
 $('#active-code').closest('.code').insertAdjacentHTML('beforeend',copyCodeButton('active-code'))
 const teacherContent=$('.teacher-content'), overviewMarkup=teacherContent.innerHTML
 const drafts=new Map()
-function unpack(value=''){
-  if(value.startsWith('{"ponyal":1,')){
-    try{
-      const {body,path}=JSON.parse(value)
-      if(typeof body==='string'&&typeof path==='string')return {body,path}
-    }catch{}
-  }
-  return {body:value,path:''}
-}
 function replyEditor(q){
-  const {body,path}=drafts.get(q.id)||unpack(q.answer)
+  const {body,files}=drafts.get(q.id)||unpack(q.reply?.body||q.answer)
   return `<div class="reply-editor">
     <div class="editor-tools">
       <button type="button" data-mark="**" aria-label="Жирный"><b>Ж</b></button>
       <button type="button" data-mark="_" aria-label="Курсив"><i>К</i></button>
       <button type="button" data-mark="~~" aria-label="Зачёркнутый"><s>З</s></button>
       <button type="button" data-attach>＋ Фото</button>
-      <input hidden class="reply-file" type="file" accept="image/*">
+      <input hidden class="reply-file" type="file" accept="image/*" multiple><button type="button" data-attach="document">＋ Файл</button><input hidden class="reply-document" type="file" accept=".pdf,.txt,.csv,.docx,.xlsx,.pptx" multiple>
     </div>
     <textarea class="teacher-reply" aria-label="Ответ учителя" maxlength="2000" rows="2" placeholder="Ответ учителя…">${esc(body)}</textarea>
     <p class="reply-preview">${formatted(body)}</p>
-    <div class="reply-picture">${replyPhoto(path)}</div>
-    <button type="button" class="secondary reply-send" ${q.answer&&!drafts.has(q.id)?'data-state="saved" disabled':''}>${q.answer&&!drafts.has(q.id)?'✓ Сохранено':'Сохранить ответ'}</button>
-    <span class="reply-status" role="status"></span>
+    <div class="reply-picture">${attachmentItems(files,true)}</div>
+    <button type="button" class="secondary reply-send" ${(q.answer||q.reply?.status==='pending')&&!drafts.has(q.id)?'data-state="saved" disabled':''}>${(q.answer||q.reply?.status==='pending')&&!drafts.has(q.id)?'✓ Сохранено':'Сохранить ответ'}</button>
+    <span class="reply-status" role="status">${q.reply?.status==='pending'?'Ответ ждёт модерации':q.reply?.status==='rejected'?'Ответ отклонён':''}</span>
   </div>`
-}
-function replyPhoto(path){
-  if(!path)return ''
-  const pic=/^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(path)?`<img class="question-photo" alt="Фото к ответу" src="${esc(path)}">`:questionHTML(JSON.stringify({ponyal:1,body:'',path}))
-  return pic+'<button type="button" class="back" data-detach>Убрать фото</button>'
 }
 function replyState(row,state,message=''){
   const button=row.querySelector('.reply-send')
@@ -379,24 +447,23 @@ function replyState(row,state,message=''){
   button.textContent=labels[state]||'Сохранить ответ'
   row.querySelector('.reply-status').textContent=message
 }
-function updateDraft(row,path){
+function updateDraft(row,files){
   replyState(row,'idle')
   const id=row.dataset.q
   const original=db.lessons.flatMap(l=>l.questions).find(q=>q.id===id)
   const body=row.querySelector('textarea').value
-  drafts.set(id,{body,path:path??drafts.get(id)?.path??unpack(original?.answer).path})
+  drafts.set(id,{body,files:files??drafts.get(id)?.files??unpack(original?.reply?.body||original?.answer).files})
   row.querySelector('.reply-preview').innerHTML=formatted(body)
-  if(path!==undefined)row.querySelector('.reply-picture').innerHTML=replyPhoto(path)
+  if(files!==undefined){row.querySelector('.reply-picture').innerHTML=attachmentItems(files,true);loadPhotos()}
 }
 teacherContent.onchange=async e=>{
-  if(!e.target.matches('.reply-file'))return
-  const file=e.target.files[0],row=e.target.closest('[data-q]')
-  if(!file)return
+  if(!e.target.matches('.reply-file,.reply-document'))return
+  const row=e.target.closest('[data-q]')
+  const original=db.lessons.flatMap(lesson=>lesson.questions).find(q=>q.id===row.dataset.q)
+  const existing=drafts.get(row.dataset.q)?.files??unpack(original?.reply?.body||original?.answer).files
   row.inert=true
-  try{
-    const path=await compressPhoto(file)
-    if(row.isConnected)updateDraft(row,path)
-  }catch{notify('Не удалось открыть фото. Выбери изображение до 12 МБ.')}
+  try{updateDraft(row,await addAttachments(existing,[...e.target.files],e.target.matches('.reply-file')))}
+  catch(error){notify(error.message||'Не удалось открыть вложение')}
   finally{row.inert=false;e.target.value=''}
 }
 let tab='overview',detail='',studentLesson=''
@@ -505,11 +572,54 @@ function questionDates(q){
     ${q.answer?' · '+(answered===null?'Дата ответа неизвестна':'Ответ · '+questionDateFormat.format(answered)):''}`
 }
 
+function understandingLabel(score){
+  return moodNames[score-1]?'Понимание · '+score+'/5 · '+moodNames[score-1]:'Понимание не указано'
+}
+let deletingQuestions=false
+const selectedQuestions=new Set()
+function renderDeleteToolbar(brief){
+  const old=$('#questions .bulk-toolbar')
+  if(old||brief)return
+  $('#question-list').insertAdjacentHTML('beforebegin',
+    '<div class="bulk-toolbar dialog-actions"><button type="button" class="secondary" data-delete-mode>Режим удаления</button><button type="button" class="secondary" data-select-visible hidden>Выбрать видимые</button><button type="button" class="danger-outline" data-bulk-delete hidden>Удалить выбранные</button></div>')
+}
+function syncDeleteSelection(){
+  const mode=$('[data-delete-mode]')
+  if(!mode)return
+  mode.textContent=deletingQuestions?'Выйти из режима удаления':'Режим удаления'
+  mode.setAttribute('aria-pressed',String(deletingQuestions))
+  $('[data-select-visible]').hidden=!deletingQuestions
+  const bulk=$('[data-bulk-delete]')
+  bulk.hidden=!deletingQuestions
+  bulk.disabled=!selectedQuestions.size
+  bulk.textContent='Удалить выбранные'+(selectedQuestions.size?' · '+selectedQuestions.size:'')
+  teacherContent.querySelectorAll('[data-question-selection]').forEach(input=>{
+    input.closest('label').hidden=!deletingQuestions
+    input.checked=selectedQuestions.has(input.closest('[data-q]').dataset.q)
+  })
+}
+document.addEventListener('change',event=>{
+  if(!event.target.matches('[data-question-selection]'))return
+  const id=event.target.closest('[data-q]').dataset.q
+  if(event.target.checked)selectedQuestions.add(id)
+  else selectedQuestions.delete(id)
+  syncDeleteSelection()
+})
+async function archiveQuestions(ids){
+  if(!ids.length||!confirm('Удалить '+ids.length+' вопрос(а)? Записи останутся в истории Admin.'))return
+  const {data,error}=await supabaseClient.rpc('archive_classroom_questions',{question_keys:ids})
+  if(error){notify('Не удалось удалить вопросы');return}
+  for(const lesson of db.lessons)lesson.questions=lesson.questions.filter(question=>!ids.includes(question.id))
+  for(const id of ids){drafts.delete(id);selectedQuestions.delete(id)}
+  setTeacherTab(tab,false,detail)
+  notify('Удалено вопросов: '+data)
+}
 function questions(items,brief=false){
   const preferences=questionPreferences.teacher
   const list=items.flatMap(l=>l.questions.map(q=>({q,l})))
     .sort((a,b)=>compareQuestionTime(a.q,b.q,preferences))
   const matching=list.filter(({q})=>matchesQuestionStatus(q,preferences.status))
+  renderDeleteToolbar(brief)
   const filters=$('#questions .question-filters')
   if(!filters)$('#question-list').insertAdjacentHTML('beforebegin',questionFilters('teacher'))
   $('#question-count').textContent=matching.length
@@ -518,13 +628,16 @@ function questions(items,brief=false){
   $('#question-list').innerHTML=(brief?matching.slice(0,5):list).map(({q,l})=>`
     <article class="question" data-q="${esc(q.id)}" ${brief?'data-overview-question':''} ${matchesQuestionStatus(q,preferences.status)?'':'hidden'}>
       <div class="question-copy">
-        ${brief?`<button type="button" class="overview-question-open">${questionHTML(q.text)}</button>`:`<p>${questionHTML(q.text)}</p>`}
+        ${brief?`<button type="button" class="overview-question-open">${questionHTML(q.text,false)}</button>`:`<p>${questionHTML(q.text)}</p>`}
         <small>${esc(l.title)} · ${esc(l.className)}</small><small class="question-dates">${questionDates(q)}</small>
+        <small class="question-understanding">${understandingLabel(q.score)}</small>
         ${brief?'':replyEditor(q)}
       </div>
 
+      <label class="delete-select" hidden><input type="checkbox" data-question-selection aria-label="Выбрать вопрос"></label>
       <button class="question-delete" type="button" aria-label="Удалить вопрос"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>
     </article>`).join('')+(brief&&matching.length?'<button class="back" data-all>Все вопросы и ответы →</button>':'')
+  syncDeleteSelection()
   loadPhotos()
 }
 function reorderTeacherQuestions(){
@@ -543,6 +656,7 @@ function reorderTeacherQuestions(){
   $('#question-count').textContent=visible
   $('#empty-question').textContent=emptyQuestionMessage(preferences.status)
   $('#empty-question').hidden=visible>0
+  syncDeleteSelection()
 }
 
 document.addEventListener('change',event=>{
@@ -740,16 +854,23 @@ function setTeacherTab(section,update=true,code=''){
   if(accountProfile&&activeRole!=='teacher')return
   closeProfile()
   if(section!==tab||detail!==code){
+    deletingQuestions=false
+    selectedQuestions.clear()
     if(!slot.inert)toggleCreate(false)
     reveal(teacherContent)
   }
   tab=section
   detail=code
   const overview=tab==='overview'
+  document.querySelectorAll('[data-admin-nav]').forEach(button=>button.hidden=!accountProfile?.can_switch_roles)
   if(update)location.hash='tab='+tab+(code?'&lesson='+code:'')
   document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.section===tab))
   highlight($('.sidebar nav'))
   for(const s of ['.metric-rail','.crumb','#overview'])$(s).hidden=!overview
+  if(['history-lessons','history-questions','moderation'].includes(section)){
+    if(accountProfile?.can_switch_roles)renderAdminSection(section,code)
+    return
+  }
   if(!overview&&tab!=='join')teacherContent.innerHTML=overviewMarkup
   if(section==='join'){teacherContent.innerHTML=`<section class="join-screen"><div class="join-layout"><div class="join-left"><div class="join-controls"><label for="join-lesson-select">Урок</label><select id="join-lesson-select">${db.lessons.map(lesson=>`<option value="${esc(lesson.code)}">${esc(lesson.title)} · ${esc(lesson.className)}</option>`).join('')}</select><button class="primary" id="join-create-lesson">＋ Создать урок</button></div><div class="join-code"><small>КОД УРОКА</small><b id="join-code-value"></b>${copyCodeButton('join-code-value')}</div></div><div class="join-qr" aria-live="polite"></div></div></section>`;initJoin();return}
   if(overview){
@@ -777,11 +898,62 @@ function setTeacherTab(section,update=true,code=''){
   page.append(panel)
   questions(lesson?[lesson]:db.lessons)
 }
+const archiveNames={'history-lessons':'История уроков','history-questions':'История вопросов',moderation:'Модерация'}
+let archiveRequest=0
+function archiveMessage(q,moderate){
+  const reviewButtons=kind=>`<div class="dialog-actions">
+    <button type="button" class="secondary" data-review="${kind}" data-decision="approve">Одобрить</button>
+    <button type="button" class="danger-outline" data-review="${kind}" data-decision="reject">Отклонить</button></div>`
+  const states={pending:'На модерации',approved:'Одобрено',rejected:'Отклонено'}
+  return `<article class="archive-message" data-archive-question="${esc(q.id)}" data-reply-submitted="${esc(q.replySubmittedAt||'')}">
+    <h3>${esc(q.title)} · ${esc(q.className)}</h3>
+    <p><small>${questionDates(q)} · ${understandingLabel(q.score)}</small></p>
+    ${q.deleted?'<strong class="moderation-tag">Удалено</strong>':''}
+    <div><strong>Вопрос · ${states[q.status]||'Без статуса'}</strong><p>${questionHTML(q.text)}</p>
+      ${moderate&&q.status==='pending'?reviewButtons('question'):''}</div>
+    ${q.answer?`<div><strong>Опубликованный ответ</strong><p>${questionHTML(q.answer)}</p></div>`:''}
+    ${q.reply&&(q.reply!==q.answer||q.replyStatus==='pending')?`<div><strong>Ответ · ${states[q.replyStatus]||'Без статуса'}</strong>
+      <p>${questionHTML(q.reply)}</p>${moderate&&q.replyStatus==='pending'?reviewButtons('reply'):''}</div>`:''}
+  </article>`
+}
+async function renderAdminSection(section,id=''){
+  const request=++archiveRequest
+  const account=accountProfile
+  const listLessons=section==='history-lessons'&&!id
+  const view=listLessons?'lessons':section==='moderation'?'moderation':'questions'
+  teacherContent.innerHTML=`<section class="card teacher-tab-page"><div class="card-head">
+    <h2>${archiveNames[section]}</h2><button type="button" class="secondary" data-admin-refresh>Обновить</button>
+    </div>${id?'<button type="button" class="back" data-archive-back>← История уроков</button>':''}
+    <div class="admin-results" aria-live="polite">Загрузка…</div></section>`
+  const {data,error}=await supabaseClient.rpc('admin_classroom_history',{view_name:view,lesson_key:id||null})
+  if(request!==archiveRequest||account!==accountProfile||tab!==section||detail!==id)return
+  const results=$('.admin-results')
+  if(!results)return
+  if(error){results.textContent='Не удалось загрузить данные.';return}
+  results.innerHTML=data.length?data.map(row=>listLessons
+    ?`<button type="button" class="lesson-item lesson-open" data-archive-lesson="${esc(row.id)}"><span>
+      <b>${esc(row.title)}</b><small>${esc(row.class_name)} · ${esc(row.join_code)}</small></span>
+      ${row.deleted_at?'<strong class="moderation-tag">Удалено</strong>':''}</button>`
+    :archiveMessage(row,view==='moderation')).join(''):'<p class="empty">Пока нет записей.</p>'
+  loadPhotos()
+}
+async function reviewMessage(button){
+  const card=button.closest('[data-archive-question]')
+  card.inert=true
+  try{
+    const {data,error}=await supabaseClient.rpc('review_classroom_message',{
+      question_key:card.dataset.archiveQuestion,message_kind:button.dataset.review,approve:button.dataset.decision==='approve',reply_submitted_at:card.dataset.replySubmitted||null
+    })
+    if(error||!data){notify('Сообщение уже обработано или недоступно');return}
+    await renderAdminSection(tab,detail)
+  }finally{card.inert=false}
+}
+
 function route(){
   const params=new URLSearchParams(location.hash.slice(1)), section=params.get('tab')||'overview'
   if(section==='profile')return openProfile()
   closeProfile()
-  if(!$('#teacher-view').hidden&&['overview','lessons','questions','join'].includes(section)&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
+  if(!$('#teacher-view').hidden&&(['overview','lessons','questions','join'].includes(section)||accountProfile?.can_switch_roles&&['history-lessons','history-questions','moderation'].includes(section))&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
 }
 window.addEventListener('hashchange',route)
 document.querySelectorAll('.nav-link').forEach(b=>b.onclick=()=>setTeacherTab(b.dataset.section))
@@ -826,8 +998,8 @@ deleteLessonButton.onclick=async()=>{
   $('#delete-lesson-error').textContent=''
   try{
     if(cloud){
-      const result=await supabaseClient.from('lessons').delete().eq('id',lesson.dbId).select('id').single()
-      if(result.error)throw result.error
+      const result=await supabaseClient.rpc('archive_classroom_lesson',{lesson_key:lesson.dbId})
+      if(result.error||!result.data)throw result.error||Error('Урок недоступен')
     }
     if(account!==accountProfile||cloud!==cloudActive)return
 
@@ -853,6 +1025,13 @@ teacherContent.onclick=async e=>{
     return
   }
   if(!b)return
+  if(b.dataset.archiveLesson)return setTeacherTab('history-lessons',true,b.dataset.archiveLesson)
+  if(b.hasAttribute('data-archive-back'))return setTeacherTab('history-lessons')
+  if(b.hasAttribute('data-admin-refresh'))return renderAdminSection(tab,detail)
+  if(b.dataset.review)return reviewMessage(b)
+  if(b.hasAttribute('data-delete-mode')){deletingQuestions=!deletingQuestions;selectedQuestions.clear();syncDeleteSelection();return}
+  if(b.hasAttribute('data-select-visible')){teacherContent.querySelectorAll('[data-q]:not([hidden])').forEach(row=>selectedQuestions.add(row.dataset.q));syncDeleteSelection();return}
+  if(b.hasAttribute('data-bulk-delete'))return archiveQuestions([...selectedQuestions])
   if(b.dataset.deleteLesson)return confirmLessonDeletion(b.dataset.deleteLesson)
   if(b.dataset.copyCode){
     const code=document.getElementById(b.dataset.copyCode)
@@ -876,72 +1055,33 @@ teacherContent.onclick=async e=>{
   const row=b.closest('[data-q]')
   if(!row)return
   if(b.dataset.mark)return formatSelection(row.querySelector('textarea'),b.dataset.mark)
-  if(b.hasAttribute('data-attach'))return row.querySelector('.reply-file').click()
-  if(b.hasAttribute('data-detach'))return updateDraft(row,'')
+  if(b.hasAttribute('data-attach'))return row.querySelector(b.dataset.attach==='document'?'.reply-document':'.reply-file').click()
+  if(b.hasAttribute('data-remove-attachment')){
+    const original=db.lessons.flatMap(l=>l.questions).find(q=>q.id===row.dataset.q)
+    const files=[...(drafts.get(row.dataset.q)?.files??unpack(original?.reply?.body||original?.answer).files)]
+    files.splice(Number(b.dataset.removeAttachment),1)
+    return updateDraft(row,files)
+  }
   if(!b.matches('.reply-send,.question-delete'))return
 
   const id=row.dataset.q,l=db.lessons.find(l=>l.questions.some(q=>q.id===id)),q=l?.questions.find(q=>q.id===id)
-  const remove=b.matches('.question-delete')
-  if(!q)return remove?notify('Вопрос уже удалён'):replyState(row,'error','Вопрос уже удалён')
-  const body=row.querySelector('textarea')?.value.trim()
-  const previous=unpack(q.answer).path
-  let path=remove?'':drafts.get(id)?.path??previous
-  if(!remove&&!body&&!path)return replyState(row,'idle','Напиши ответ или добавь фото')
-  if(!remove)replyState(row,'saving')
+  if(b.matches('.question-delete'))return archiveQuestions([id])
+  if(!q)return notify('Вопрос уже удалён')
+  const body=row.querySelector('textarea').value.trim()
+  const files=drafts.get(id)?.files??unpack(q.reply?.body||q.answer).files
+  if(!body&&!files.length)return replyState(row,'idle','Напиши ответ или добавь вложение')
+  replyState(row,'saving')
   row.inert=true
-  const prefix=l.dbId+'/'+q.authorId+'/'
-  let uploaded=''
-  let answeredAt=q.answeredAt
   try{
-    if(cloudActive&&path.startsWith('data:')){
-      const blob=await (await fetch(path)).blob()
-      path=prefix+crypto.randomUUID()+attachmentExtension(blob)
-      const upload=await supabaseClient.storage.from('question-photos').upload(path,blob)
-      if(upload.error)throw upload.error
-      uploaded=path
-    }
-    const answer=path?JSON.stringify({ponyal:1,body,path}):body
-
-    if(cloudActive){
-      const table=supabaseClient.from('questions')
-      const result=await (remove?table.delete():table.update({teacher_answer:answer})).eq('id',id).select(remove?'id':'id,answered_at').single()
-      if(result.error){
-        if(uploaded)await supabaseClient.storage.from('question-photos').remove([uploaded])
-        throw result.error
-      }
-      if(!remove)answeredAt=result.data.answered_at
-      const discarded=[previous,remove?unpack(q.text).path:''].filter(p=>p&&p!==path&&p.startsWith(prefix))
-      if(discarded.length)await supabaseClient.storage.from('question-photos').remove(discarded).catch(()=>{})
-    }
-    if(remove){
-      l.questions=l.questions.filter(x=>x.id!==id)
-
-    }else{
-
-      q.answer=answer
-      q.answeredAt=answeredAt
-    }
-
+    const answer=await packMessage(body,files,l.dbId,q.authorId)
+    const {error}=await supabaseClient.rpc('submit_reply_for_review',{question_key:id,reply_body:answer})
+    if(error)throw error
+    q.reply={body:answer,status:'pending'}
     drafts.delete(id)
-    if(remove){
-      setTeacherTab(tab,false,detail)
-      notify('Вопрос удалён')
-    }else{
-      replyState(row,'saved')
-      const currentRow=Array.from(teacherContent.querySelectorAll('[data-q]')).find(item=>item.dataset.q===id)
-      if(currentRow){
-        currentRow.querySelector('.question-dates').textContent=questionDates(q)
-        const currentButton=currentRow.querySelector('.reply-send')
-        if(currentButton&&!drafts.has(id))replyState(currentRow,'saved')
-      }
-      reorderTeacherQuestions()
-    }
+    replyState(row,'saved','Ответ отправлен на модерацию')
   }catch(error){
-
-    if(remove)notify('Не удалось удалить вопрос. '+error.message)
-    else replyState(row,'error','Не удалось сохранить ответ. '+error.message)
-  }
-  finally{row.inert=false}
+    replyState(row,'error','Не удалось отправить ответ на модерацию. '+error.message)
+  }finally{row.inert=false}
 }
 
 async function renderStudentAnswers(){if(!accountProfile)return;await loadCloudData(accountProfile);drawAnswers()}
@@ -963,6 +1103,7 @@ function drawAnswers(){
     return `<article class="student-qa">
       <div class="student-qa-head"><strong>Ваш вопрос</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div>
       <small class="question-dates">${questionDates(question)}</small>
+      ${question.status==='pending'?'<span class="moderation-tag">Вопрос ждёт модерации</span>':question.status==='rejected'?'<span class="moderation-tag">Вопрос отклонён</span>':''}
       <p class="student-qa-question">${questionHTML(question.text)}</p>
       <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
       ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
@@ -1005,7 +1146,7 @@ const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#au
   if(activeRole==='teacher'){setTeacherTab('overview',false)}
 authButton.textContent='Выйти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=!accountProfile.can_switch_roles);showView(activeRole);authModal.hidden=true;authForm.reset();route();notify('Вход выполнен')}authForm.addEventListener('submit',async event=>{event.preventDefault();$('#auth-error').textContent='';if(!supabaseClient){$('#auth-error').textContent='Сначала подключите Supabase в src/backend-config.js. Откройте supabase/README.md.';return}const email=$('#auth-email').value.trim(),password=$('#auth-password').value;if($('#auth-submit').disabled)return;$('#auth-submit').disabled=true;try{if(authMode==='signup'){if(isReservedName($('#auth-name').value))throw Error('Имя Admin зарезервировано.');const result=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:authReturnUrl(),data:{display_name:$('#auth-name').value.trim(),signup_role:$('#auth-role').value}}});if(result.error)throw result.error;if(!result.data.session){$('#auth-error').textContent='Проверь почту и подтверди аккаунт, затем войди.';return}await applyAccount(result.data.user)}else{const result=await supabaseClient.auth.signInWithPassword({email,password});if(result.error)throw result.error;await applyAccount(result.data.user)}}catch(error){$('#auth-error').textContent=/rate limit/i.test(error.message)?'Лимит писем исчерпан. Попробуй позже.':error.message||'Не удалось войти.'}finally{$('#auth-submit').disabled=false}});if(supabaseClient){document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;$('#auth-note').textContent='Войди в аккаунт, чтобы открыть сохранённые уроки и ответы.';supabaseClient.auth.getSession().then(({data})=>{if(data.session&&!recovering)applyAccount(data.session.user).catch(error=>{$('#auth-error').textContent=error.message})})}
 
-async function loadCloudData(profile){const role=activeRole;cloudActive=true;let rows=[];if(role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at),responses(id,understanding,created_at)').order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile||role!==activeRole)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(role==='teacher'?row.responses||[]:[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).filter(question=>role==='teacher'||question.student_id===profile.id).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',answeredAt:question.answered_at,hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at}))}))};activeCode=active()?.code||''}
+async function loadCloudData(profile){const role=activeRole;cloudActive=true;let rows=[];if(role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,understanding,question_reply_reviews(body,status)),responses(id,understanding,created_at)').eq('owner_id',profile.id).order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile||role!==activeRole)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(role==='teacher'?row.responses||[]:[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).filter(question=>role==='teacher'?question.question_status==='approved':question.student_id===profile.id).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',answeredAt:question.answered_at,hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at,status:question.question_status,score:question.understanding,reply:Array.isArray(question.question_reply_reviews)?question.question_reply_reviews[0]:question.question_reply_reviews}))}))};activeCode=active()?.code||''}
 
 const resetForm=$('#reset-password-form')
 const recoveryForm=$('#new-password-form')
