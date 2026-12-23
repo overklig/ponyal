@@ -101,4 +101,9 @@ create policy "profile updates own name" on public.profiles
 for update to authenticated
 using (id = (select auth.uid()))
 with check (id = (select auth.uid()) and char_length(trim(display_name)) between 1 and 60);
+
+alter table public.profiles add column if not exists can_switch_roles boolean not null default false;
+alter table public.profiles drop constraint if exists profiles_reserved_admin_name;
+alter table public.profiles add constraint profiles_reserved_admin_name
+  check (lower(btrim(display_name)) <> 'admin' or can_switch_roles);
 commit;
