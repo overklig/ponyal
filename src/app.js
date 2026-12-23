@@ -900,6 +900,9 @@ function setTeacherTab(section,update=true,code=''){
 }
 const archiveNames={'history-lessons':'История уроков','history-questions':'История вопросов',moderation:'Модерация'}
 let archiveRequest=0
+function archiveIdentity(role,name,uid){
+  return `<div><dt>${role}</dt><dd>${esc(name||'Имя не указано')}<small>UID Supabase · <code>${esc(uid)}</code></small></dd></div>`
+}
 function archiveMessage(q,moderate){
   const reviewButtons=kind=>`<div class="dialog-actions">
     <button type="button" class="secondary" data-review="${kind}" data-decision="approve">Одобрить</button>
@@ -908,6 +911,7 @@ function archiveMessage(q,moderate){
   return `<article class="archive-message" data-archive-question="${esc(q.id)}" data-reply-submitted="${esc(q.replySubmittedAt||'')}">
     <h3>${esc(q.title)} · ${esc(q.className)}</h3>
     <p><small>${questionDates(q)} · ${understandingLabel(q.score)}</small></p>
+    ${!moderate&&q.studentUid?`<dl class="archive-identities">${archiveIdentity('Ученик',q.studentName,q.studentUid)}${archiveIdentity('Учитель',q.teacherName,q.teacherUid)}</dl>`:''}
     ${q.deleted?'<strong class="moderation-tag">Удалено</strong>':''}
     <div><strong>Вопрос · ${states[q.status]||'Без статуса'}</strong><p>${questionHTML(q.text)}</p>
       ${moderate&&q.status==='pending'?reviewButtons('question'):''}</div>
@@ -932,7 +936,7 @@ async function renderAdminSection(section,id=''){
   if(error){results.textContent='Не удалось загрузить данные.';return}
   results.innerHTML=data.length?data.map(row=>listLessons
     ?`<button type="button" class="lesson-item lesson-open" data-archive-lesson="${esc(row.id)}"><span>
-      <b>${esc(row.title)}</b><small>${esc(row.class_name)} · ${esc(row.join_code)}</small></span>
+      <b>${esc(row.title)}</b><small>${esc(row.class_name)} · ${esc(row.join_code)}</small><small class="archive-teacher">Учитель · ${esc(row.teacherName||'Имя не указано')}<br>UID Supabase · <code>${esc(row.owner_id)}</code></small></span>
       ${row.deleted_at?'<strong class="moderation-tag">Удалено</strong>':''}</button>`
     :archiveMessage(row,view==='moderation')).join(''):'<p class="empty">Пока нет записей.</p>'
   loadPhotos()

@@ -111,14 +111,22 @@ declare result jsonb;
 begin
   if not public.classroom_admin() then raise exception 'Access denied'; end if;
   if view_name='lessons' then
-    select coalesce(jsonb_agg(to_jsonb(l) order by l.created_at desc),'[]'::jsonb) into result from public.lessons l;
+    select coalesce(jsonb_agg(to_jsonb(l)||jsonb_build_object('teacherName',teacher.display_name) order by l.created_at desc),'[]'::jsonb) into result
+    from public.lessons l join public.profiles teacher on teacher.id=l.owner_id;
   elsif view_name in ('questions','moderation') then
     select coalesce(jsonb_agg(jsonb_build_object(
       'id',q.id,'text',q.body,'answer',q.teacher_answer,'created',q.created_at,'answeredAt',q.answered_at,
       'status',q.question_status,'score',q.understanding,'deleted',q.deleted_at is not null or l.deleted_at is not null,
-      'title',l.title,'className',l.class_name,'reply',r.body,'replyStatus',r.status,'replySubmittedAt',r.submitted_at
+      'title',l.title,'className',l.class_name,
+      'studentUid',case when view_name='questions' then q.student_id end,
+      'studentName',case when view_name='questions' then student.display_name end,
+      'teacherUid',case when view_name='questions' then l.owner_id end,
+      'teacherName',case when view_name='questions' then teacher.display_name end,
+      'reply',r.body,'replyStatus',r.status,'replySubmittedAt',r.submitted_at
     ) order by q.created_at desc),'[]'::jsonb) into result
     from public.questions q join public.lessons l on l.id=q.lesson_id
+    join public.profiles student on student.id=q.student_id
+    join public.profiles teacher on teacher.id=l.owner_id
     left join public.question_reply_reviews r on r.question_id=q.id
     where (lesson_key is null or l.id=lesson_key)
       and (view_name='questions' or (q.deleted_at is null and l.deleted_at is null

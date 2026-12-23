@@ -328,3 +328,9 @@ body:has(#auth-modal:not([hidden])) .layout{display:none}
 .archive-message p{margin:6px 0 12px;white-space:pre-wrap}
 .archive-message .dialog-actions{justify-content:flex-start;margin-bottom:10px}
 .moderation-tag{display:inline-block;padding:4px 8px;margin-bottom:6px;border-radius:6px;background:var(--soft);color:var(--accent);font-size:13px}
+
+.archive-identities{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:10px 0 14px}
+.archive-identities dt{font-weight:700}
+.archive-identities dd{margin:4px 0;color:var(--muted)}
+.archive-identities small,.archive-teacher{display:block;margin-top:4px}
+.archive-identities code,.archive-teacher code{overflow-wrap:anywhere}
