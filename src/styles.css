@@ -233,8 +233,7 @@ body:has(#auth-modal:not([hidden])) .layout{display:none}
 .topbar .avatar:hover,.school:hover,.school.active{background:var(--soft);box-shadow:0 0 0 2px #66577724}
 .school{margin-top:auto;background:white;text-align:left}
 .school b,.teacher b{font-size:14px}
-.school small,.teacher small,.team{font-size:12px;color:var(--muted)}
-.team{padding:4px;letter-spacing:.04em}
+.school small,.teacher small{font-size:12px;color:var(--muted)}
 @media(min-width:761px){
  body:not(.student-session) .sidebar{display:flex;position:sticky;top:70px;height:calc(100dvh - 70px);overflow:auto}
 }

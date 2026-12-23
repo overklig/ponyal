@@ -53,7 +53,7 @@ function displayName(fallback='Аккаунт'){
   return accountProfile?.display_name?.trim()||fallback
 }
 function updateAccountHeader(role){
-  const name=displayName(role==='student'?'Ученик':'Анна')
+  const name=displayName(role==='student'?'Ученик':'Пользователь')
   const label=$('#account-name')
   label.hidden=!accountProfile
   label.textContent=accountProfile?name:''
@@ -745,7 +745,7 @@ profile.addEventListener('submit',async event=>{
 function openProfile(){
   if(!profile.hidden||!authModal.hidden)return
   const student=!$('#student-view').hidden
-  const name=displayName(student?'Ученик':'Анна')
+  const name=displayName(student?'Ученик':'Пользователь')
   returnHash=location.hash
   location.hash='tab=profile'
   $('#teacher-view').hidden=$('#student-view').hidden=true
@@ -1192,7 +1192,7 @@ authDemoButton.addEventListener('click',()=>{
     lesson.questions=(lesson.questions||[]).map(question=>typeof question==='string'?{id:'q'+Math.random().toString(36).slice(2,10),text:question,authorId:null,answer:''}:question)
   });
   accountProfile=null;cloudActive=false;drafts.clear();clearPhoto();field.value='';field.oninput()
-  $('#overview h1').textContent='Добрый день, Анна ✦'
+  $('#overview h1').textContent='Добрый день, Пользователь ✦'
   activeCode=db.lessons[0]?.code||'';
   authModal.hidden=true;
   authButton.textContent='Демо · Войти';
