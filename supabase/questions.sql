@@ -125,5 +125,5 @@ as $
 $;
 
 revoke execute on function public.lookup_demo_lesson(text) from public, anon, authenticated;
-grant execute on function public.lookup_demo_lesson(text) to anon, authenticated;
+
 commit;

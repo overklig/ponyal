@@ -64,7 +64,7 @@ body.student-session .sidebar{display:none}body.student-session .main{max-width:
  .topbar .account-identity .avatar{display:grid}
  .topbar .mode-switch:not([hidden]){grid-column:1/-1;grid-row:2;justify-self:center;width:auto;margin:0}
  .topbar .mode-button{flex:0 0 auto}
- .auth-page .auth-demo{display:block;width:min(100%,340px);margin:12px auto 0;text-align:center}
+
 }
 
 
@@ -307,3 +307,5 @@ body:has(#auth-modal:not([hidden])) .layout{display:none}
 @media(prefers-reduced-motion:reduce){
  .sidebar nav::before,.student-tabs::before,.create-slot,.create-slot>div{transition:none}
 }
+#auth-role-field{display:grid;gap:7px;margin-bottom:12px}
+#auth-role{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink)}

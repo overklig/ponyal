@@ -64,7 +64,11 @@ create or replace function public.create_profile_for_auth_user()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   insert into public.profiles(id, display_name, role)
-  values (new.id, coalesce(new.raw_user_meta_data ->> 'display_name', ''), 'student');
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data ->> 'display_name', ''),
+    case when new.raw_user_meta_data ->> 'signup_role' = 'teacher' then 'teacher' else 'student' end
+  );
   return new;
 end;
 $$;
@@ -95,7 +99,7 @@ alter table public.lesson_members enable row level security;
 alter table public.responses enable row level security;
 alter table public.questions enable row level security;
 
--- Profiles are readable by their owner; role promotion is admin-only in SQL Editor.
+-- Registration sets the initial role; existing accounts cannot update it.
 create policy "profile read own" on public.profiles for select to authenticated using (id = (select auth.uid()));
 grant select on public.profiles to authenticated;
 revoke insert, update, delete on public.profiles from anon, authenticated;
