@@ -199,10 +199,8 @@ function clearPhoto(){
   selectedFiles=[]
   studentAttachments.replaceChildren()
   $('#photo-file').value=''
-  $('#document-file').value=''
 }
 $('#attach-photo').onclick=()=>$('#photo-file').click()
-$('#attach-document').onclick=()=>$('#document-file').click()
 
 async function compressPhoto(file){
   if(file.size>12000000)throw Error('Выбери фото до 12 МБ')
@@ -235,12 +233,12 @@ const documentFormats={
   xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 }
-async function addAttachments(existing,files,photos){
+async function addAttachments(existing,files){
   const items=[...existing]
   if(items.length+files.length>8)throw Error('Можно прикрепить до 8 файлов и фото.')
   for(const file of files){
     const name=file.name.slice(0,100)
-    if(photos){
+    if(file.type.startsWith('image/')||/\.(?:jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name)){
       const preview=await compressPhoto(file)
       const blob=await (await fetch(preview)).blob()
       items.push({name,preview,blob,kind:'photo',extension:blob.type==='image/png'?'png':'jpg'})
@@ -253,12 +251,13 @@ async function addAttachments(existing,files,photos){
   }
   return items
 }
-for(const input of [$('#photo-file'),$('#document-file')]){
+{
+  const input=$('#photo-file')
   input.onchange=async()=>{
     if(processing||answerSubmitting){input.value='';return}
     processing=true
     try{
-      selectedFiles=await addAttachments(selectedFiles,[...input.files],input.id==='photo-file')
+      selectedFiles=await addAttachments(selectedFiles,[...input.files])
       studentAttachments.innerHTML=attachmentItems(selectedFiles,true)
     }catch(error){notify(error.message||'Не удалось открыть вложение')}
     finally{processing=false;input.value=''}
@@ -429,14 +428,14 @@ function replyEditor(q){
       <button type="button" data-mark="**" aria-label="Жирный"><b>Ж</b></button>
       <button type="button" data-mark="_" aria-label="Курсив"><i>К</i></button>
       <button type="button" data-mark="~~" aria-label="Зачёркнутый"><s>З</s></button>
-      <button type="button" data-attach>＋ Фото</button>
-      <input hidden class="reply-file" type="file" accept="image/*" multiple><button type="button" data-attach="document">＋ Файл</button><input hidden class="reply-document" type="file" accept=".pdf,.txt,.csv,.docx,.xlsx,.pptx" multiple>
+      <button type="button" data-attach>＋ Прикрепить</button>
+      <input hidden class="reply-file" type="file" accept="image/*,.pdf,.txt,.csv,.docx,.xlsx,.pptx" multiple>
     </div>
     <textarea class="teacher-reply" aria-label="Ответ учителя" maxlength="2000" rows="2" placeholder="Ответ учителя…">${esc(body)}</textarea>
     <p class="reply-preview">${formatted(body)}</p>
     <div class="reply-picture">${attachmentItems(files,true)}</div>
     <button type="button" class="secondary reply-send" ${(q.answer||q.reply?.status==='pending')&&!drafts.has(q.id)?'data-state="saved" disabled':''}>${(q.answer||q.reply?.status==='pending')&&!drafts.has(q.id)?'✓ Сохранено':'Сохранить ответ'}</button>
-    <span class="reply-status" role="status">${q.reply?.status==='pending'?'Ответ ждёт модерации':q.reply?.status==='rejected'?'Ответ отклонён':''}</span>
+    <span class="reply-status" role="status"></span>
   </div>`
 }
 function replyState(row,state,message=''){
@@ -457,12 +456,12 @@ function updateDraft(row,files){
   if(files!==undefined){row.querySelector('.reply-picture').innerHTML=attachmentItems(files,true);loadPhotos()}
 }
 teacherContent.onchange=async e=>{
-  if(!e.target.matches('.reply-file,.reply-document'))return
+  if(!e.target.matches('.reply-file'))return
   const row=e.target.closest('[data-q]')
   const original=db.lessons.flatMap(lesson=>lesson.questions).find(q=>q.id===row.dataset.q)
   const existing=drafts.get(row.dataset.q)?.files??unpack(original?.reply?.body||original?.answer).files
   row.inert=true
-  try{updateDraft(row,await addAttachments(existing,[...e.target.files],e.target.matches('.reply-file')))}
+  try{updateDraft(row,await addAttachments(existing,[...e.target.files]))}
   catch(error){notify(error.message||'Не удалось открыть вложение')}
   finally{row.inert=false;e.target.value=''}
 }
@@ -867,7 +866,7 @@ function setTeacherTab(section,update=true,code=''){
   document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.section===tab))
   highlight($('.sidebar nav'))
   for(const s of ['.metric-rail','.crumb','#overview'])$(s).hidden=!overview
-  if(['history-lessons','history-questions','moderation'].includes(section)){
+  if(['history-lessons','history-questions'].includes(section)){
     if(accountProfile?.can_switch_roles)renderAdminSection(section,code)
     return
   }
@@ -898,33 +897,30 @@ function setTeacherTab(section,update=true,code=''){
   page.append(panel)
   questions(lesson?[lesson]:db.lessons)
 }
-const archiveNames={'history-lessons':'История уроков','history-questions':'История вопросов',moderation:'Модерация'}
+const archiveNames={'history-lessons':'История уроков','history-questions':'История вопросов'}
 let archiveRequest=0
 function archiveIdentity(role,name,uid){
   return `<div><dt>${role}</dt><dd>${esc(name||'Имя не указано')}<small>UID Supabase · <code>${esc(uid)}</code></small></dd></div>`
 }
-function archiveMessage(q,moderate){
-  const reviewButtons=kind=>`<div class="dialog-actions">
-    <button type="button" class="secondary" data-review="${kind}" data-decision="approve">Одобрить</button>
-    <button type="button" class="danger-outline" data-review="${kind}" data-decision="reject">Отклонить</button></div>`
-  const states={pending:'На модерации',approved:'Одобрено',rejected:'Отклонено'}
+function archiveMessage(q){
+  const states={pending:'Скрыто',approved:'Опубликовано',rejected:'Скрыто'}
   return `<article class="archive-message" data-archive-question="${esc(q.id)}" data-reply-submitted="${esc(q.replySubmittedAt||'')}">
     <h3>${esc(q.title)} · ${esc(q.className)}</h3>
     <p><small>${questionDates(q)} · ${understandingLabel(q.score)}</small></p>
-    ${!moderate&&q.studentUid?`<dl class="archive-identities">${archiveIdentity('Ученик',q.studentName,q.studentUid)}${archiveIdentity('Учитель',q.teacherName,q.teacherUid)}</dl>`:''}
+    ${q.studentUid?`<dl class="archive-identities">${archiveIdentity('Ученик',q.studentName,q.studentUid)}${archiveIdentity('Учитель',q.teacherName,q.teacherUid)}</dl>`:''}
     ${q.deleted?'<strong class="moderation-tag">Удалено</strong>':''}
     <div><strong>Вопрос · ${states[q.status]||'Без статуса'}</strong><p>${questionHTML(q.text)}</p>
-      ${moderate&&q.status==='pending'?reviewButtons('question'):''}</div>
+      </div>
     ${q.answer?`<div><strong>Опубликованный ответ</strong><p>${questionHTML(q.answer)}</p></div>`:''}
     ${q.reply&&(q.reply!==q.answer||q.replyStatus==='pending')?`<div><strong>Ответ · ${states[q.replyStatus]||'Без статуса'}</strong>
-      <p>${questionHTML(q.reply)}</p>${moderate&&q.replyStatus==='pending'?reviewButtons('reply'):''}</div>`:''}
+      <p>${questionHTML(q.reply)}</p></div>`:''}
   </article>`
 }
 async function renderAdminSection(section,id=''){
   const request=++archiveRequest
   const account=accountProfile
   const listLessons=section==='history-lessons'&&!id
-  const view=listLessons?'lessons':section==='moderation'?'moderation':'questions'
+  const view=listLessons?'lessons':'questions'
   teacherContent.innerHTML=`<section class="card teacher-tab-page"><div class="card-head">
     <h2>${archiveNames[section]}</h2><button type="button" class="secondary" data-admin-refresh>Обновить</button>
     </div>${id?'<button type="button" class="back" data-archive-back>← История уроков</button>':''}
@@ -938,26 +934,15 @@ async function renderAdminSection(section,id=''){
     ?`<button type="button" class="lesson-item lesson-open" data-archive-lesson="${esc(row.id)}"><span>
       <b>${esc(row.title)}</b><small>${esc(row.class_name)} · ${esc(row.join_code)}</small><small class="archive-teacher">Учитель · ${esc(row.teacherName||'Имя не указано')}<br>UID Supabase · <code>${esc(row.owner_id)}</code></small></span>
       ${row.deleted_at?'<strong class="moderation-tag">Удалено</strong>':''}</button>`
-    :archiveMessage(row,view==='moderation')).join(''):'<p class="empty">Пока нет записей.</p>'
+    :archiveMessage(row)).join(''):'<p class="empty">Пока нет записей.</p>'
   loadPhotos()
-}
-async function reviewMessage(button){
-  const card=button.closest('[data-archive-question]')
-  card.inert=true
-  try{
-    const {data,error}=await supabaseClient.rpc('review_classroom_message',{
-      question_key:card.dataset.archiveQuestion,message_kind:button.dataset.review,approve:button.dataset.decision==='approve',reply_submitted_at:card.dataset.replySubmitted||null
-    })
-    if(error||!data){notify('Сообщение уже обработано или недоступно');return}
-    await renderAdminSection(tab,detail)
-  }finally{card.inert=false}
 }
 
 function route(){
   const params=new URLSearchParams(location.hash.slice(1)), section=params.get('tab')||'overview'
   if(section==='profile')return openProfile()
   closeProfile()
-  if(!$('#teacher-view').hidden&&(['overview','lessons','questions','join'].includes(section)||accountProfile?.can_switch_roles&&['history-lessons','history-questions','moderation'].includes(section))&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
+  if(!$('#teacher-view').hidden&&(['overview','lessons','questions','join'].includes(section)||accountProfile?.can_switch_roles&&['history-lessons','history-questions'].includes(section))&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
 }
 window.addEventListener('hashchange',route)
 document.querySelectorAll('.nav-link').forEach(b=>b.onclick=()=>setTeacherTab(b.dataset.section))
@@ -1032,7 +1017,6 @@ teacherContent.onclick=async e=>{
   if(b.dataset.archiveLesson)return setTeacherTab('history-lessons',true,b.dataset.archiveLesson)
   if(b.hasAttribute('data-archive-back'))return setTeacherTab('history-lessons')
   if(b.hasAttribute('data-admin-refresh'))return renderAdminSection(tab,detail)
-  if(b.dataset.review)return reviewMessage(b)
   if(b.hasAttribute('data-delete-mode')){deletingQuestions=!deletingQuestions;selectedQuestions.clear();syncDeleteSelection();return}
   if(b.hasAttribute('data-select-visible')){teacherContent.querySelectorAll('[data-q]:not([hidden])').forEach(row=>selectedQuestions.add(row.dataset.q));syncDeleteSelection();return}
   if(b.hasAttribute('data-bulk-delete'))return archiveQuestions([...selectedQuestions])
@@ -1059,7 +1043,7 @@ teacherContent.onclick=async e=>{
   const row=b.closest('[data-q]')
   if(!row)return
   if(b.dataset.mark)return formatSelection(row.querySelector('textarea'),b.dataset.mark)
-  if(b.hasAttribute('data-attach'))return row.querySelector(b.dataset.attach==='document'?'.reply-document':'.reply-file').click()
+  if(b.hasAttribute('data-attach'))return row.querySelector('.reply-file').click()
   if(b.hasAttribute('data-remove-attachment')){
     const original=db.lessons.flatMap(l=>l.questions).find(q=>q.id===row.dataset.q)
     const files=[...(drafts.get(row.dataset.q)?.files??unpack(original?.reply?.body||original?.answer).files)]
@@ -1080,11 +1064,11 @@ teacherContent.onclick=async e=>{
     const answer=await packMessage(body,files,l.dbId,q.authorId)
     const {error}=await supabaseClient.rpc('submit_reply_for_review',{question_key:id,reply_body:answer})
     if(error)throw error
-    q.reply={body:answer,status:'pending'}
+    q.reply={body:answer}
     drafts.delete(id)
-    replyState(row,'saved','Ответ отправлен на модерацию')
+    replyState(row,'saved')
   }catch(error){
-    replyState(row,'error','Не удалось отправить ответ на модерацию. '+error.message)
+    replyState(row,'error','Не удалось отправить ответ. '+error.message)
   }finally{row.inert=false}
 }
 
@@ -1107,7 +1091,7 @@ function drawAnswers(){
     return `<article class="student-qa">
       <div class="student-qa-head"><strong>Ваш вопрос</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div>
       <small class="question-dates">${questionDates(question)}</small>
-      ${question.status==='pending'?'<span class="moderation-tag">Вопрос ждёт модерации</span>':question.status==='rejected'?'<span class="moderation-tag">Вопрос отклонён</span>':''}
+
       <p class="student-qa-question">${questionHTML(question.text)}</p>
       <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
       ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
