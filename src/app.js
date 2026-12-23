@@ -72,9 +72,56 @@ resetFeedbackSlider()
 $('#join-form').hidden=false;$('#feedback-form').hidden=true;$('#success-card').hidden=true;$('#lesson-code').value=location.hash.startsWith('#lesson=')?location.hash.slice(8,14):'';if($('#lesson-code').value)joinLesson($('#lesson-code').value)}}
 document.querySelectorAll('.mode-button').forEach(b=>b.addEventListener('click',()=>switchRole(b.dataset.view)))
 
-async function joinLesson(code){code=code.trim().toUpperCase()
-reloadDemoData()
-const err=$('#code-error');if(cloudActive){const normalized=code.trim().toUpperCase();const result=await supabaseClient.rpc('join_lesson_by_code',{input_code:normalized});if(result.error||!result.data?.length){const missing=result.error?.message?.toLowerCase().includes('lesson code not found');let existsInDemo=false;try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');existsInDemo=saved?.lessons?.some(lesson=>lesson.code?.toUpperCase()===normalized)||false}catch{}err.textContent=missing?(existsInDemo?'Этот урок создан в демо на этом браузере. Выйди из аккаунта и открой демо, чтобы подключиться к нему.':'В Supabase нет открытого урока с этим кодом. Учитель мог создать его в демо или в другом аккаунте.'):(result.error?.message||'Не удалось подключиться к уроку.');err.hidden=false;return false}await loadCloudData(accountProfile);const joined=db.lessons.find(item=>item.dbId===result.data[0].lesson_id);if(!joined){err.hidden=false;err.textContent='Урок пока недоступен';return false}studentLesson=activeCode=joined.code;err.hidden=true;$('#student-subject').textContent=joined.subject;$('#feedback-title').textContent=joined.title;$('#join-form').hidden=true;$('#feedback-form').hidden=false;return true}const lesson=db.lessons.find(item=>item.code.toUpperCase()===code.trim().toUpperCase());if(!lesson){err.textContent='Не нашли урок с таким кодом. Проверь его у учителя.';err.hidden=false;return false}err.hidden=true;studentLesson=activeCode=lesson.code;$('#student-subject').textContent=lesson.subject;$('#feedback-title').textContent=lesson.title;$('#join-form').hidden=true;$('#feedback-form').hidden=false;return true}
+let joinRequest=0
+async function joinLesson(rawCode){
+  const code=rawCode.trim().toUpperCase()
+  const request=++joinRequest
+  const account=accountProfile
+  const isCurrent=()=>request===joinRequest&&account===accountProfile&&!$('#student-view').hidden
+  const err=$('#code-error')
+  function fail(message){
+    if(isCurrent()){err.textContent=message;err.hidden=false}
+    return false
+  }
+  if(!/^[A-Z]{3}[0-9]{3}$/.test(code))return fail('Введи три латинские буквы и три цифры.')
+  let lesson
+  if(cloudActive){
+    const result=await supabaseClient.rpc('join_lesson_by_code',{input_code:code})
+    if(!isCurrent())return false
+    if(result.error||!result.data?.length)return fail('Этот урок не найден или закрыт. Проверь код у учителя.')
+    await loadCloudData(account)
+    if(!isCurrent())return false
+    lesson=db.lessons.find(item=>item.dbId===result.data[0].lesson_id)
+  }else{
+    reloadDemoData()
+    lesson=db.lessons.find(item=>item.code===code&&!item.sharedDemo&&item.open!==false)
+    if(!lesson&&supabaseClient){
+      const result=await supabaseClient.rpc('lookup_demo_lesson',{input_code:code})
+      if(!isCurrent())return false
+      if(result.error)return fail('Не удалось проверить код. Попробуй ещё раз.')
+      const shared=result.data?.[0]
+      if(shared){
+        reloadDemoData()
+        lesson=db.lessons.find(item=>item.code===code)
+        if(!lesson){
+          lesson={id:code,code,created:'',responses:[],questions:[],sharedDemo:true}
+          db.lessons.push(lesson)
+        }
+        Object.assign(lesson,{title:shared.title,subject:shared.subject,className:shared.class_name})
+        save()
+      }
+    }
+  }
+  if(!lesson)return fail('Не нашли открытый урок с таким кодом. Проверь его у учителя.')
+  studentLesson=activeCode=lesson.code
+  err.hidden=true
+  $('#student-subject').textContent=lesson.subject
+  $('#feedback-title').textContent=lesson.title
+  $('#join-form').hidden=true
+  $('#feedback-form').hidden=false
+  $('#shared-demo-hint').hidden=!lesson.sharedDemo
+  return true
+}
 $('#join-form').addEventListener('submit',async e=>{e.preventDefault();try{if(await joinLesson($('#lesson-code').value))resetFeedbackSlider()}catch{notify('Не удалось подключиться к уроку')}});$('#change-code').addEventListener('click',()=>{$('#feedback-form').hidden=true;$('#join-form').hidden=false;field.value='';field.oninput();clearPhoto();selectedLevel='';document.querySelectorAll('.answers button').forEach(x=>x.classList.remove('selected'));$('#send-answer').disabled=true});
 let answerSubmitting=false,pendingCloudSubmission=null;
 $('#feedback-form').addEventListener('submit',async e=>{
@@ -568,6 +615,29 @@ function closeProfile(){
   highlight($('.sidebar nav'))
 }
 const editIcon='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6 4 4M5 19l4-.8L20 7a2.8 2.8 0 0 0-4-4L5 14z"/></svg>'
+function attachPasswordToggle(input){
+  if(input.parentElement.classList.contains('password-field'))return
+  const wrapper=document.createElement('span')
+  wrapper.className='password-field'
+  input.before(wrapper)
+  wrapper.append(input)
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='password-peek'
+  const icon='<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="peek-slash" d="m4 4 16 16"/></svg>'
+  button.innerHTML=icon
+  wrapper.append(button)
+  function setVisible(show){
+    input.type=show?'text':'password'
+    button.setAttribute('aria-label',show?'Скрыть пароль':'Показать пароль')
+    button.setAttribute('aria-pressed',String(show))
+  }
+  button.onclick=()=>setVisible(input.type==='password')
+  input.form?.addEventListener('reset',()=>setVisible(false))
+  setVisible(false)
+}
+document.querySelectorAll('#auth-modal input[type=password]').forEach(attachPasswordToggle)
+
 function isReservedName(value){
   return value.trim().toLowerCase()==='admin'
 }
@@ -691,6 +761,7 @@ function openProfile(){
     </div>
     <p class="auth-error" id="profile-status" role="status"></p>
     ${accountProfile?'':'<p class="muted">Войди в аккаунт, чтобы изменить данные.</p>'}`
+  profile.querySelectorAll('input[type=password]').forEach(attachPasswordToggle)
   profile.querySelector('button').onclick=()=>{closeProfile();location.hash=returnHash}
   profile.hidden=false
   window.scrollTo({top:0,behavior:'instant'})
@@ -720,6 +791,7 @@ function setTeacherTab(section,update=true,code=''){
     $('.chart-card').hidden=$('.active-card').hidden=!db.lessons.length
     $('#student-link').hidden=cloudActive
     $('#student-link').onclick=()=>showView('student')
+    $('#join-screen-link').onclick=()=>setTeacherTab('join')
     $('#lesson-select').onchange=e=>{activeCode=e.target.value;render()}
     if(db.lessons.length)render()
     else {$('#lesson-list').innerHTML=lessonList([]);questions([],true)}

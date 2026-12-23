@@ -106,4 +106,24 @@ alter table public.profiles add column if not exists can_switch_roles boolean no
 alter table public.profiles drop constraint if exists profiles_reserved_admin_name;
 alter table public.profiles add constraint profiles_reserved_admin_name
   check (lower(btrim(display_name)) <> 'admin' or can_switch_roles);
+create or replace function public.lookup_demo_lesson(input_code text)
+returns table(join_code text, title text, subject text, class_name text)
+language sql
+stable
+security definer
+set search_path = ''
+as $
+  select l.join_code, l.title, l.subject, l.class_name
+  from public.lessons l
+  join public.profiles p on p.id = l.owner_id
+  where input_code ~ '^[A-Z]{3}[0-9]{3}
+    and l.join_code = input_code
+    and l.is_open
+    and p.role = 'teacher'
+    and p.can_switch_roles
+  limit 1;
+$;
+
+revoke execute on function public.lookup_demo_lesson(text) from public, anon, authenticated;
+grant execute on function public.lookup_demo_lesson(text) to anon, authenticated;
 commit;
