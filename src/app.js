@@ -300,12 +300,13 @@ function unpack(value=''){
   }
   return {body:value,files:[]}
 }
-function attachmentItems(files,editable=false){
+function attachmentItems(files,editable=false,site=false){
   return files.map((item,index)=>{
     const name=esc(String(item.name||'Вложение').slice(0,100))
     const legacy=item.legacy&&/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png)$/.test(item.path)
     const current=/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png|pdf|txt|csv|docx|xlsx|pptx)$/.test(item.path)
-    const attrs=legacy||current?` data-attachment="${item.path}" data-bucket="${legacy?'question-photos':'classroom-files'}"`:''
+    const reviewFile=site&&/^[a-f0-9-]{36}\/[a-f0-9-]{36}\.(jpg|png|pdf|txt|csv|docx|xlsx|pptx)$/.test(item.path)
+    const attrs=reviewFile||(!site&&(legacy||current))?` data-attachment="${item.path}" data-bucket="${reviewFile?'site-feedback':legacy?'question-photos':'classroom-files'}"`:''
     const canPreview=item.kind==='photo'&&(item.preview||/\.(jpg|png)$/.test(item.path))
     let content=name
     if(canPreview&&(attrs||item.preview)){
@@ -316,9 +317,9 @@ function attachmentItems(files,editable=false){
     return `<span class="message-attachment">${content}${editable?`<button class="back" type="button" data-remove-attachment="${index}">Убрать</button>`:''}</span>`
   }).join('')
 }
-function questionHTML(value,showFiles=true){
+function questionHTML(value,showFiles=true,site=false){
   const {body,files}=unpack(value)
-  return formatted(body)+(files.length?(showFiles?`<span class="message-attachments">${attachmentItems(files)}</span>`:`<small class="attachment-count">Вложений · ${files.length}</small>`):'')
+  return formatted(body)+(files.length?(showFiles?`<span class="message-attachments">${attachmentItems(files,false,site)}</span>`:`<small class="attachment-count">Вложений · ${files.length}</small>`):'')
 }
 function loadPhotos(){
   document.querySelectorAll('[data-attachment]:not([data-link-loading])').forEach(async element=>{
@@ -335,13 +336,14 @@ function loadPhotos(){
   })
 }
 async function packMessage(body,files,lessonId,studentId){
+  const site=!lessonId
   if(!files.length)return body
-  const prefix=[lessonId,studentId,accountProfile.id].join('/')+'/'
+  const prefix=site?accountProfile.id+'/':[lessonId,studentId,accountProfile.id].join('/')+'/'
   const stored=[]
   for(const item of files){
     if(!item.path&&(!item.remote||!item.remote.startsWith(prefix))){
       const path=prefix+crypto.randomUUID()+'.'+item.extension
-      const {error}=await supabaseClient.storage.from('classroom-files').upload(path,item.blob)
+      const {error}=await supabaseClient.storage.from(site?'site-feedback':'classroom-files').upload(path,item.blob)
       if(error)throw Error('Не удалось загрузить вложение «'+item.name+'».')
       item.remote=path
     }
@@ -373,7 +375,7 @@ $('#close-attachment').onclick=()=>photoDialog.close()
 photoDialog.addEventListener('click',event=>{if(event.target===photoDialog)photoDialog.close()})
 photoDialog.addEventListener('close',()=>$('#attachment-full').removeAttribute('src'))
 
-const slider=$('#understanding-slider'),face=$('#mood-face'),body=face.querySelector('.face-body'),eyes=face.querySelector('.face-eyes'),mouth=face.querySelector('.face-mouth');const shell=document.createElement('div');shell.className='range-shell';slider.parentNode.insertBefore(shell,slider);shell.appendChild(slider);const knob=document.createElement('span');knob.className='range-knob';knob.setAttribute('aria-hidden','true');shell.appendChild(knob);const moodNames=['Не понял совсем','Почти не понял','Понял частично','Почти всё понял','Всё понял'];const levels=['help','help','almost','almost','understood'];const colors=['#e47d79','#e9a05d','#e6bd5d','#a8c875','#67b887'];const darks=['#923f48','#9b542e','#86672d','#536e37','#285a40'];let knobAnimation=null;function mixColor(a,b,t){const x=a.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16)),y=b.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16));return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join('')}function paintFace(value,commit=false){const p=Math.max(0,Math.min(100,value)),at=p/25,lo=Math.min(3,Math.floor(at)),t=at-lo,stop=Math.min(4,Math.round(at)),fill=mixColor(colors[lo],colors[Math.min(4,lo+1)],t),dark=mixColor(darks[lo],darks[Math.min(4,lo+1)],t);body.style.fill=fill;body.style.stroke=dark;eyes.style.fill=dark;mouth.style.stroke=dark;const d=`M35 62 Q50 ${(38+p*.48).toFixed(1)} 65 62`;mouth.setAttribute('d',d);mouth.style.d=`path('${d}')`;face.dataset.level=String(stop+1);const moodLabel=$('#mood-label');if(moodLabel)moodLabel.textContent=moodNames[stop];if(commit){selectedLevel=levels[stop];const sendButton=$('#send-answer');if(sendButton&&!answerSubmitting)sendButton.disabled=false}}
+const slider=$('#understanding-slider'),face=$('#mood-face'),body=face.querySelector('.face-body'),eyes=face.querySelector('.face-eyes'),mouth=face.querySelector('.face-mouth');const shell=document.createElement('div');shell.className='range-shell';slider.parentNode.insertBefore(shell,slider);shell.appendChild(slider);const knob=document.createElement('span');knob.className='range-knob';knob.setAttribute('aria-hidden','true');shell.appendChild(knob);const moodNames=['Не понял совсем','Почти не понял','Понял частично','Почти всё понял','Всё понял'];const levels=['help','help','almost','almost','understood'];const colors=['#e47d79','#e9a05d','#e6bd5d','#a8c875','#67b887'];const darks=['#923f48','#9b542e','#86672d','#536e37','#285a40'];let knobAnimation=null;function mixColor(a,b,t){const x=a.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16)),y=b.match(/[\da-f]{2}/gi).map(v=>parseInt(v,16));return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join('')}function paintFace(value,commit=false,site=false){const face=site?$('#site-mood-face'):$('#mood-face'),body=face.querySelector('.face-body'),eyes=face.querySelector('.face-eyes'),mouth=face.querySelector('.face-mouth');const p=Math.max(0,Math.min(100,value)),at=p/25,lo=Math.min(3,Math.floor(at)),t=at-lo,stop=Math.min(4,Math.round(at)),fill=mixColor(colors[lo],colors[Math.min(4,lo+1)],t),dark=mixColor(darks[lo],darks[Math.min(4,lo+1)],t);body.style.fill=fill;body.style.stroke=dark;eyes.style.fill=dark;mouth.style.stroke=dark;const d=`M35 62 Q50 ${(38+p*.48).toFixed(1)} 65 62`;mouth.setAttribute('d',d);mouth.style.d=`path('${d}')`;face.dataset.level=String(stop+1);const moodLabel=$(site?'#site-mood-label':'#mood-label');if(moodLabel)moodLabel.textContent=site?ratingLabels[stop]:moodNames[stop];if(commit&&!site){selectedLevel=levels[stop];const sendButton=$('#send-answer');if(sendButton&&!answerSubmitting)sendButton.disabled=false}}
 function resetFeedbackSlider(){
   knobAnimation?.cancel()
   slider.value='50'
@@ -866,8 +868,11 @@ function setTeacherTab(section,update=true,code=''){
   document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.section===tab))
   highlight($('.sidebar nav'))
   for(const s of ['.metric-rail','.crumb','#overview'])$(s).hidden=!overview
-  if(['history-lessons','history-questions'].includes(section)){
-    if(accountProfile?.can_switch_roles)renderAdminSection(section,code)
+  if(['history-lessons','history-questions','suggestions'].includes(section)){
+    if(accountProfile?.can_switch_roles){
+      if(section==='suggestions')renderSuggestions()
+      else renderAdminSection(section,code)
+    }
     return
   }
   if(!overview&&tab!=='join')teacherContent.innerHTML=overviewMarkup
@@ -938,11 +943,28 @@ async function renderAdminSection(section,id=''){
   loadPhotos()
 }
 
+async function renderSuggestions(){
+  if(!accountProfile?.can_switch_roles)return
+  const owner=accountProfile
+  teacherContent.innerHTML='<section class="card teacher-tab-page"><div class="card-head"><h2>Предложения</h2><button type="button" class="secondary" data-admin-refresh>Обновить</button></div><div id="site-feedback-list" aria-live="polite">Загрузка…</div></section>'
+  const list=$('#site-feedback-list')
+  const {data,error}=await supabaseClient.from('site_feedback').select('author_id,author_name,author_role,rating,message,created_at').order('created_at',{ascending:false})
+  if(!list.isConnected||owner!==accountProfile)return
+  if(error){list.textContent='Не удалось загрузить предложения.';return}
+  list.innerHTML=data.length?data.map(entry=>`<article class="archive-message">
+    <h3>${esc(entry.author_name)} · ${entry.author_role==='teacher'?'Учитель':'Ученик'}</h3>
+    <small>UID · <code>${esc(entry.author_id)}</code> · ${questionDateFormat.format(new Date(entry.created_at))}</small>
+    <p><b>${ratingLabels[entry.rating-1]}</b></p>
+    <p>${entry.message?questionHTML(entry.message,true,true):'Без комментария'}</p>
+  </article>`).join(''):'<p class="empty">Отзывов пока нет.</p>'
+  loadPhotos()
+}
+
 function route(){
   const params=new URLSearchParams(location.hash.slice(1)), section=params.get('tab')||'overview'
   if(section==='profile')return openProfile()
   closeProfile()
-  if(!$('#teacher-view').hidden&&(['overview','lessons','questions','join'].includes(section)||accountProfile?.can_switch_roles&&['history-lessons','history-questions'].includes(section))&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
+  if(!$('#teacher-view').hidden&&(['overview','lessons','questions','join'].includes(section)||accountProfile?.can_switch_roles&&['history-lessons','history-questions','suggestions'].includes(section))&&(section!==tab||detail!==(params.get('lesson')||'')))setTeacherTab(section,false,params.get('lesson')||'')
 }
 window.addEventListener('hashchange',route)
 document.querySelectorAll('.nav-link').forEach(b=>b.onclick=()=>setTeacherTab(b.dataset.section))
@@ -1016,7 +1038,7 @@ teacherContent.onclick=async e=>{
   if(!b)return
   if(b.dataset.archiveLesson)return setTeacherTab('history-lessons',true,b.dataset.archiveLesson)
   if(b.hasAttribute('data-archive-back'))return setTeacherTab('history-lessons')
-  if(b.hasAttribute('data-admin-refresh'))return renderAdminSection(tab,detail)
+  if(b.hasAttribute('data-admin-refresh'))return tab==='suggestions'?renderSuggestions():renderAdminSection(tab,detail)
   if(b.hasAttribute('data-delete-mode')){deletingQuestions=!deletingQuestions;selectedQuestions.clear();syncDeleteSelection();return}
   if(b.hasAttribute('data-select-visible')){teacherContent.querySelectorAll('[data-q]:not([hidden])').forEach(row=>selectedQuestions.add(row.dataset.q));syncDeleteSelection();return}
   if(b.hasAttribute('data-bulk-delete'))return archiveQuestions([...selectedQuestions])
@@ -1089,11 +1111,11 @@ function drawAnswers(){
   studentAnswersList.innerHTML=entries.length?entries.map(({lesson,question})=>{
     const key=accountProfile.id+'/'+question.id
     return `<article class="student-qa">
-      <div class="student-qa-head"><strong>Ваш вопрос</strong><small>${esc(lesson.title)} · ${esc(lesson.className)}</small></div>
+      <div class="student-qa-head"><strong>Ваш вопрос</strong><small>${esc(lesson.title)} · ${esc(lesson.subject)} · ${esc(lesson.className)}</small></div>
       <small class="question-dates">${questionDates(question)}</small>
 
       <p class="student-qa-question">${questionHTML(question.text)}</p>
-      <div class="student-qa-answer"><b>Ответ учителя</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
+      <div class="student-qa-answer"><b>Ответ учителя${question.answer&&lesson.teacherName?' · '+esc(lesson.teacherName):''}</b><p>${question.answer?questionHTML(question.answer):'Пока ожидает ответа учителя.'}</p></div>
       ${question.answer?`<button type="button" class="back student-hide-answer" data-hide-answer="${esc(question.id)}" ${hidingAnswers.has(key)?'disabled':''}>Удалить у себя</button>`:''}
     </article>`
   }).join(''):`<p class="empty">${emptyQuestionMessage(preferences.status)}</p>`
@@ -1127,14 +1149,14 @@ studentAnswersList.addEventListener('click',async event=>{
 
 function showStudentPanel(name){const answers=name==='answers';$('#student-response-panel').hidden=answers;$('#student-answers-panel').hidden=!answers;document.querySelectorAll('.student-tab').forEach(button=>button.classList.toggle('active',button.dataset.studentPanel===name));highlight($('.student-tabs'));reveal($(answers?'#student-answers-panel':'#student-response-panel'));if(answers)renderStudentAnswers().catch(()=>notify('Не удалось обновить ответы'))}document.querySelectorAll('.student-tab').forEach(button=>button.addEventListener('click',()=>showStudentPanel(button.dataset.studentPanel)));
 
-const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#auth-form');let authMode='login',supabaseClient=null,accountProfile=null,accountEmail='';const backendConfig=window.PONYAL_BACKEND_CONFIG||{};if(backendConfig.url&&backendConfig.publishableKey&&window.supabase?.createClient){supabaseClient=window.supabase.createClient(backendConfig.url,backendConfig.publishableKey)}backendConfig.teacherEmail=localStorage.getItem('ponyal-teacher')||backendConfig.teacherEmail;function setAuthMode(mode){authMode=mode;$('#forgot-password').hidden=mode!=='login';const signup=mode==='signup';document.querySelectorAll('[data-auth-mode]').forEach(button=>button.classList.toggle('active',button.dataset.authMode===mode));$('#auth-title').textContent=signup?'Создать аккаунт':'Войти в ПОНЯЛ?';$('#auth-name').hidden=!signup;$('#auth-name-label').hidden=!signup;$('#auth-name').required=signup;$('#auth-role-field').hidden=!signup;$('#auth-role').disabled=!signup;$('#auth-password').autocomplete=signup?'new-password':'current-password';$('#auth-submit').textContent=signup?'Создать аккаунт':'Войти';$('#auth-error').textContent=''}document.querySelectorAll('[data-auth-mode]').forEach(button=>button.addEventListener('click',()=>setAuthMode(button.dataset.authMode)));authButton.addEventListener('click',async()=>{if(accountProfile&&supabaseClient){await supabaseClient.auth.signOut();closeProfile();inlineForm.reset();profile.replaceChildren();accountProfile=null;accountEmail='';activeRole='';updateAccountHeader();drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';pendingCloudSubmission=null;cloudActive=false;db={lessons:[]};activeCode='';authButton.textContent='Войти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;notify('Вы вышли из аккаунта');return}authModal.hidden=false;if(!supabaseClient)$('#auth-error').textContent='Вход временно недоступен.'});$('#auth-close').addEventListener('click',()=>authModal.hidden=true);authModal.addEventListener('click',event=>{if(event.target===authModal)authModal.hidden=true});async function applyAccount(user){if(!supabaseClient||!user)return;const result=await supabaseClient.from('profiles').select('id,display_name,role,can_switch_roles').eq('id',user.id).single();if(result.error)throw result.error;accountProfile=result.data;accountEmail=user.email||'';activeRole=accountProfile.can_switch_roles&&/^#lesson=/.test(location.hash)?'student':accountProfile.role;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';activeCode='';await loadCloudData(accountProfile);
+const authButton=$('#account-button'),authModal=$('#auth-modal'),authForm=$('#auth-form');let authMode='login',supabaseClient=null,accountProfile=null,accountEmail='';const backendConfig=window.PONYAL_BACKEND_CONFIG||{};if(backendConfig.url&&backendConfig.publishableKey&&window.supabase?.createClient){supabaseClient=window.supabase.createClient(backendConfig.url,backendConfig.publishableKey)}backendConfig.teacherEmail=localStorage.getItem('ponyal-teacher')||backendConfig.teacherEmail;function setAuthMode(mode){authMode=mode;$('#forgot-password').hidden=mode!=='login';const signup=mode==='signup';document.querySelectorAll('[data-auth-mode]').forEach(button=>button.classList.toggle('active',button.dataset.authMode===mode));$('#auth-title').textContent=signup?'Создать аккаунт':'Войти в ПОНЯЛ?';$('#auth-name').hidden=!signup;$('#auth-name-label').hidden=!signup;$('#auth-name').required=signup;$('#auth-role-field').hidden=!signup;$('#auth-role').disabled=!signup;$('#auth-password').autocomplete=signup?'new-password':'current-password';$('#auth-submit').textContent=signup?'Создать аккаунт':'Войти';$('#auth-error').textContent=''}document.querySelectorAll('[data-auth-mode]').forEach(button=>button.addEventListener('click',()=>setAuthMode(button.dataset.authMode)));authButton.addEventListener('click',async()=>{if(accountProfile&&supabaseClient){await supabaseClient.auth.signOut();closeProfile();inlineForm.reset();profile.replaceChildren();accountProfile=null;accountEmail='';activeRole='';updateAccountHeader();resetSiteRating();drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';pendingCloudSubmission=null;cloudActive=false;db={lessons:[]};activeCode='';authButton.textContent='Войти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;notify('Вы вышли из аккаунта');return}authModal.hidden=false;if(!supabaseClient)$('#auth-error').textContent='Вход временно недоступен.'});$('#auth-close').addEventListener('click',()=>authModal.hidden=true);authModal.addEventListener('click',event=>{if(event.target===authModal)authModal.hidden=true});async function applyAccount(user){if(!supabaseClient||!user)return;const result=await supabaseClient.from('profiles').select('id,display_name,role,can_switch_roles').eq('id',user.id).single();if(result.error)throw result.error;accountProfile=result.data;accountEmail=user.email||'';activeRole=accountProfile.can_switch_roles&&/^#lesson=/.test(location.hash)?'student':accountProfile.role;drafts.clear();clearPhoto();field.value='';field.oninput();studentLesson='';activeCode='';await loadCloudData(accountProfile);
   if(accountProfile.can_switch_roles&&user.email)localStorage.setItem('ponyal-teacher',user.email)
   const name=accountProfile.display_name||'Учитель'
   $('#overview h1').textContent='Добрый день, '+name
   if(activeRole==='teacher'){setTeacherTab('overview',false)}
 authButton.textContent='Выйти';document.querySelectorAll('.mode-button').forEach(button=>button.hidden=!accountProfile.can_switch_roles);showView(activeRole);authModal.hidden=true;authForm.reset();route();notify('Вход выполнен')}authForm.addEventListener('submit',async event=>{event.preventDefault();$('#auth-error').textContent='';if(!supabaseClient){$('#auth-error').textContent='Сначала подключите Supabase в src/backend-config.js. Откройте supabase/README.md.';return}const email=$('#auth-email').value.trim(),password=$('#auth-password').value;if($('#auth-submit').disabled)return;$('#auth-submit').disabled=true;try{if(authMode==='signup'){if(isReservedName($('#auth-name').value))throw Error('Имя Admin зарезервировано.');const result=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:authReturnUrl(),data:{display_name:$('#auth-name').value.trim(),signup_role:$('#auth-role').value}}});if(result.error)throw result.error;if(!result.data.session){$('#auth-error').textContent='Проверь почту и подтверди аккаунт, затем войди.';return}await applyAccount(result.data.user)}else{const result=await supabaseClient.auth.signInWithPassword({email,password});if(result.error)throw result.error;await applyAccount(result.data.user)}}catch(error){$('#auth-error').textContent=/rate limit/i.test(error.message)?'Лимит писем исчерпан. Попробуй позже.':error.message||'Не удалось войти.'}finally{$('#auth-submit').disabled=false}});if(supabaseClient){document.querySelectorAll('.mode-button').forEach(button=>button.hidden=true);$('#teacher-view').hidden=true;$('#student-view').hidden=true;authModal.hidden=false;$('#auth-note').textContent='Войди в аккаунт, чтобы открыть сохранённые уроки и ответы.';supabaseClient.auth.getSession().then(({data})=>{if(data.session&&!recovering)applyAccount(data.session.user).catch(error=>{$('#auth-error').textContent=error.message})})}
 
-async function loadCloudData(profile){const role=activeRole;cloudActive=true;let rows=[];if(role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,understanding,question_reply_reviews(body,status)),responses(id,understanding,created_at)').eq('owner_id',profile.id).order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile||role!==activeRole)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(role==='teacher'?row.responses||[]:[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).filter(question=>role==='teacher'?question.question_status==='approved':question.student_id===profile.id).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',answeredAt:question.answered_at,hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at,status:question.question_status,score:question.understanding,reply:Array.isArray(question.question_reply_reviews)?question.question_reply_reviews[0]:question.question_reply_reviews}))}))};activeCode=active()?.code||''}
+async function loadCloudData(profile){const role=activeRole;cloudActive=true;let rows=[];if(role==='teacher'){const result=await supabaseClient.from('lessons').select('id,title,subject,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,understanding,question_reply_reviews(body,status)),responses(id,understanding,created_at)').eq('owner_id',profile.id).order('created_at',{ascending:false});if(result.error)throw result.error;rows=result.data||[]}else{const result=await supabaseClient.from('lesson_members').select('lesson:lessons(id,title,subject,lesson_teacher_name,class_name,join_code,is_open,created_at,questions(id,student_id,body,teacher_answer,answered_at,created_at,question_status,hidden_student_answers(question_id)),responses(id,understanding,created_at))').eq('student_id',profile.id);if(result.error)throw result.error;rows=(result.data||[]).map(row=>row.lesson).filter(Boolean)}if(profile!==accountProfile||role!==activeRole)return;db={lessons:rows.map(row=>({id:row.id,dbId:row.id,open:row.is_open,code:row.join_code,title:row.title,subject:row.subject,teacherName:row.lesson_teacher_name,className:row.class_name,created:new Date(row.created_at).toLocaleDateString('ru-RU'),responses:(role==='teacher'?row.responses||[]:[]).map(response=>({time:response.created_at,score:response.understanding,dbId:response.id,level:response.understanding<=2?'help':response.understanding<=4?'almost':'understood'})),questions:(row.questions||[]).filter(question=>role==='teacher'?question.question_status==='approved':question.student_id===profile.id).map(question=>({id:question.id,dbId:question.id,text:question.body,answer:question.teacher_answer||'',answeredAt:question.answered_at,hiddenForStudent:!!question.hidden_student_answers?.length,authorId:question.student_id,created:question.created_at,status:question.question_status,score:question.understanding,reply:Array.isArray(question.question_reply_reviews)?question.question_reply_reviews[0]:question.question_reply_reviews}))}))};activeCode=active()?.code||''}
 
 const resetForm=$('#reset-password-form')
 const recoveryForm=$('#new-password-form')
@@ -1403,3 +1425,99 @@ async function createLesson(event,done){
   }catch(error){notify(error.message)}
   finally{button.disabled=false;button.textContent='Создать код урока →';if(cancel)cancel.disabled=false}
 }
+const siteRatingDialog=$('#site-rating-dialog')
+const ratingForm=$('#site-feedback-form')
+const ratingLabels=['1 из 5 · Плохо','2 из 5 · Ниже среднего','3 из 5 · Нормально','4 из 5 · Хорошо','5 из 5 · Отлично']
+const ratingSlider=$('#site-understanding-slider')
+const ratingField=$('#site-student-question')
+const ratingInput=$('#site-photo-file')
+const ratingFiles=$('#site-student-attachments')
+const ratingSubmit=$('#site-send-answer')
+const ratingError=$('#site-rating-error')
+const ratingTrack=document.createElement('div')
+ratingTrack.className='range-shell'
+ratingSlider.before(ratingTrack)
+const ratingThumb=document.createElement('span')
+ratingThumb.className='range-knob'
+ratingTrack.append(ratingSlider,ratingThumb)
+let siteFiles=[],ratingBusy=false
+function drawSiteRating(commit){
+  const value=+ratingSlider.value
+  const score=Math.round(value/25)
+  if(commit)ratingSlider.value=String(score*25)
+  const position=+ratingSlider.value
+  ratingThumb.style.left=position+'%'
+  ratingSlider.setAttribute('aria-valuetext',ratingLabels[score])
+  paintFace(position,false,true)
+  if(commit&&position!==value&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+    ratingThumb.animate([{left:value+'%'},{left:position+(position-value)*.15+'%',offset:.55},{left:position+'%'}],{duration:400})
+  }
+}
+ratingSlider.step='any'
+ratingSlider.oninput=()=>drawSiteRating(false)
+ratingSlider.onchange=()=>drawSiteRating(true)
+ratingSlider.onkeydown=event=>{
+  const delta={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1}[event.key]
+  if(!delta)return
+  event.preventDefault()
+  ratingSlider.value=String(+ratingSlider.value+delta*25)
+  drawSiteRating(true)
+}
+document.querySelectorAll('[data-rate-site]').forEach(button=>button.onclick=()=>{
+  if(!accountProfile)return
+  ratingError.textContent=''
+  drawSiteRating(true)
+  siteRatingDialog.showModal()
+  reveal(ratingForm)
+})
+$('#site-change-code').onclick=()=>siteRatingDialog.close()
+siteRatingDialog.oncancel=event=>{if(ratingBusy)event.preventDefault()}
+ratingForm.querySelectorAll('[data-site-format]').forEach(button=>button.onclick=()=>formatSelection(ratingField,button.dataset.siteFormat))
+ratingField.oninput=()=>{
+  $('#site-format-preview').innerHTML=formatted(ratingField.value)
+  $('#site-format-preview').hidden=!/\*\*|_|~~/.test(ratingField.value)
+}
+$('#site-attach-photo').onclick=()=>ratingInput.click()
+ratingInput.onchange=async()=>{
+  if(ratingBusy)return
+  ratingBusy=true
+  ratingSubmit.disabled=true
+  try{
+    siteFiles=await addAttachments(siteFiles,[...ratingInput.files])
+    ratingFiles.innerHTML=attachmentItems(siteFiles,true,true)
+  }catch(error){ratingError.textContent=error.message}
+  finally{ratingBusy=false;ratingSubmit.disabled=false;ratingInput.value=''}
+}
+ratingFiles.onclick=event=>{
+  const remove=event.target.closest('[data-remove-attachment]')
+  if(!remove||ratingBusy)return
+  siteFiles.splice(Number(remove.dataset.removeAttachment),1)
+  ratingFiles.innerHTML=attachmentItems(siteFiles,true,true)
+}
+function resetSiteRating(){
+  ratingForm.reset()
+  ratingField.oninput()
+  siteFiles=[]
+  ratingFiles.replaceChildren()
+  ratingError.textContent=''
+}
+ratingForm.onsubmit=async event=>{
+  event.preventDefault()
+  if(ratingBusy||!accountProfile)return
+  ratingBusy=true
+  ratingForm.inert=true
+  ratingError.textContent=''
+  try{
+    drawSiteRating(true)
+    const stars=1+Math.round(+ratingSlider.value/25)
+    const suggestion=await packMessage(ratingField.value.trim(),siteFiles)
+    const {error}=await supabaseClient.rpc('send_site_feedback',{stars,suggestion,interface_role:activeRole})
+    if(error)throw error
+    resetSiteRating()
+    siteRatingDialog.close()
+    notify('Спасибо за отзыв!')
+    if(tab==='suggestions'&&activeRole==='teacher')renderSuggestions()
+  }catch(error){ratingError.textContent=error.message||'Не удалось отправить отзыв.'}
+  finally{ratingBusy=false;ratingForm.inert=false}
+}
+ratingSubmit.disabled=false

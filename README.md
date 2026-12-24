@@ -18,3 +18,5 @@
 Вопросы и ответы автоматически проверяются сервером. Удалённые после этого обновления вопросы и уроки остаются в истории Admin. На сообщение можно прикрепить до 8 вложений. Поддерживаются изображения, PDF, TXT, CSV, DOCX, XLSX и PPTX. Лимит файла — 10 МБ.
 
 Для нового проекта примените `supabase/classroom-history.sql` после `supabase/questions.sql`, затем примените `supabase/automatic-moderation.sql`.
+
+Для отзывов о сайте и имени учителя примените `supabase/site-feedback.sql` после `supabase/automatic-moderation.sql`. Отзывы видны только Admin.
